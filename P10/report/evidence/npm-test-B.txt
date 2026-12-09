@@ -1,0 +1,75 @@
+
+> schemai-credentials@0.1.0 test
+> npm run clean && npm run compile && mocha "out/test/**/*.test.js"
+
+
+> schemai-credentials@0.1.0 clean
+> node -e "require('fs').rmSync('out',{recursive:true,force:true})"
+
+
+> schemai-credentials@0.1.0 compile
+> tsc -p ./
+
+
+
+  CredentialStore - functional requirements
+    ✔ RF1/RF2: stores and retrieves the GitHub token
+    ✔ RF2: reports that there is no GitHub token
+    ✔ RF3: deletes the GitHub token
+    ✔ RF3: deleting a non-existent token is harmless
+    ✔ RF4: stores, retrieves and deletes the LLM API key
+    ✔ RF5: indicates whether each credential is configured
+    ✔ RF6: initCredentialStore migrates the legacy token on start-up
+
+  Secure Secret Storage - pattern properties
+    P1 Persist credentials only in SecretStorage
+      ✔ T1: the GitHub token is stored in SecretStorage under PAR1
+      ✔ T2: storing, reading and deleting credentials does not touch settings or state
+    P2 One distinct key per credential
+      ✔ T3: both credentials use different keys (PAR1, PAR2)
+      ✔ T3: overwriting one credential leaves the other unchanged
+      ✔ T3: deleting one credential leaves the other unchanged
+    P3 Reject invalid credentials
+      ✔ T4: rejects empty string and stores nothing
+      ✔ T4: rejects spaces only and stores nothing
+      ✔ T4: rejects tabs and newlines only and stores nothing
+      ✔ T4: rejects inner whitespace and stores nothing
+      ✔ T4: rejects control character and stores nothing
+      ✔ T4: rejects undefined and stores nothing
+      ✔ T4: rejects null and stores nothing
+      ✔ T4: rejects number and stores nothing
+      ✔ T4: an invalid value does not overwrite an existing credential
+      ✔ T4: padded values are stored trimmed
+      ✔ T4: validation errors do not echo the rejected value
+    P4 Never expose a credential value
+      ✔ T5: no credential value in console or Output channel during store, read, delete and migration
+      ✔ T5: no credential value logged when operations fail
+      ✔ T6: storage errors never contain the value (even if the platform error does)
+      ✔ T6: read and delete errors never contain the value
+      ✔ T6: user notifications on start-up never contain the value
+    P5 Migrate and remove legacy plain-text credentials
+      ✔ T7: legacy user setting is moved to SecretStorage and removed
+      ✔ T7: legacy value is removed from user, workspace and workspace-folder settings
+      ✔ T7: padded legacy value is migrated trimmed
+      ✔ T7: invalid legacy value is not stored but is removed
+      ✔ T7: nothing to migrate leaves settings and storage untouched
+      ✔ T7: migration is idempotent
+      ✔ T8: an existing secret is kept and the legacy setting is still removed
+      ✔ T8: migration never touches the LLM API key
+    P6 Removal is complete
+      ✔ T9: a deleted GitHub token reads as absent and the LLM key is intact
+      ✔ T9: a deleted LLM key reads as absent and the GitHub token is intact
+      ✔ T9: a removed token does not reappear from the legacy setting
+      ✔ T9: a failed delete is reported, not silently ignored
+    P7 Fail closed
+      ✔ T10: SecretStorage failure rejects the operation and writes nothing elsewhere
+      ✔ T10: SecretStorage read failure is an error, not "not configured"
+      ✔ T11: SecretStorage failure during migration keeps the legacy setting
+      ✔ T11: read failure during migration keeps the legacy setting
+      ✔ T11: failure removing the legacy setting is reported without the value
+      ✔ T11: initCredentialStore does not fail activation when migration fails
+
+
+  46 passing (13ms)
+
+exit=0
