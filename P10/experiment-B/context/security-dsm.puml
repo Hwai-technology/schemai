@@ -1,0 +1,227 @@
+@startuml security-dsm
+' ============================================================================
+' P10 - Domain Security Model (DSM)
+' Domain: credentials of a VS Code extension (SchemAI, HU-03)
+' Selected security pattern: Secure Secret Storage
+'
+' Stereotypes follow the course example (UMLS_*):
+'   UMLS_DM_Domain / UMLS_DM_Asset_Type      domain model
+'   UMLS_RM_Domain_Security_Requirement      requirement model
+'   UMLS_PM_Required_Property                property model
+'   UMLS_AM_Threat / UMLS_AM_Attack          attack model
+'   UMLS_SM_Security_Pattern                 solution model
+' Extensions added for this practice (the example has no tests):
+'   UMLS_SM_Pattern_Parameter                configurable value of the pattern
+'   UMLS_SM_Pattern_Property                 property the implementation must satisfy
+'   UMLS_TM_Test                             test that verifies a pattern property
+' ============================================================================
+!pragma layout smetana
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+hide circle
+
+' ---------------------------------------------------------------- domain model
+together {
+  +class "VS Code extension" as VSCodeExtension <<UMLS_DM_Domain>> #FFE0C0 {
+  }
+  +class "GitHub token" as GitHubToken <<UMLS_DM_Asset_Type>> #FFE0C0 {
+  }
+  +class "LLM API key" as LLMApiKey <<UMLS_DM_Asset_Type>> #FFE0C0 {
+  }
+  +class "Extension settings (settings.json)" as Settings <<UMLS_DM_Asset_Type>> #FFE0C0 {
+  }
+  +class "Logs and user messages" as Logs <<UMLS_DM_Asset_Type>> #FFE0C0 {
+  }
+}
+
+' ---------------------------------------------------------------- requirement model
+together {
+  +class "Confidentiality of credentials" as R_Confidentiality <<UMLS_RM_Domain_Security_Requirement>> #LightGreen {
+  }
+  +class "Isolation of credentials" as R_Isolation <<UMLS_RM_Domain_Security_Requirement>> #LightGreen {
+  }
+  +class "Revocability of credentials" as R_Revocability <<UMLS_RM_Domain_Security_Requirement>> #LightGreen {
+  }
+}
+
+' ---------------------------------------------------------------- property model
+together {
+  +class Confidentiality <<UMLS_PM_Required_Property>> #LightYellow {
+  }
+  +class Integrity <<UMLS_PM_Required_Property>> #LightYellow {
+  }
+  +class "Non-recoverability after removal" as NonRecoverability <<UMLS_PM_Required_Property>> #LightYellow {
+  }
+}
+
+' ---------------------------------------------------------------- attack model
+together {
+  +class "Plain-text exposure of credentials" as T_PlainText <<UMLS_AM_Threat>> #FF8080 {
+  }
+  +class "Credential leak through logs or messages" as T_LogLeak <<UMLS_AM_Threat>> #FF8080 {
+  }
+  +class "Credential confusion / overwrite" as T_Confusion <<UMLS_AM_Threat>> #FF8080 {
+  }
+  +class "Residual credential after removal" as T_Residual <<UMLS_AM_Threat>> #FF8080 {
+  }
+  +class "Silent fallback to insecure storage" as T_Fallback <<UMLS_AM_Threat>> #FF8080 {
+  }
+  +class "Read settings.json or a committed .vscode/settings.json" as A_ReadSettings <<UMLS_AM_Attack>> #FF8080 {
+  }
+  +class "Read the Output channel, console or an error report" as A_ReadLogs <<UMLS_AM_Attack>> #FF8080 {
+  }
+}
+
+' ---------------------------------------------------------------- solution model: pattern
++class "Secure Secret Storage" as P_SecureSecretStorage <<UMLS_SM_Security_Pattern>> #Orange {
+  {field} objective: keep every credential of the extension only in the
+  {field} encrypted secret storage of the platform (VS Code SecretStorage),
+  {field} never in settings, logs or messages
+  {field} scope: credentials of a VS Code extension (GitHub token, LLM API key)
+  {field} and plain-text credentials left by older versions in settings
+}
+
+together {
+  +class "PAR1 GITHUB_SECRET_KEY = 'schemaAI.githubToken'" as PAR1 <<UMLS_SM_Pattern_Parameter>> #Orange {
+  }
+  +class "PAR2 LLM_SECRET_KEY = 'schemaAI.llmApiKey'" as PAR2 <<UMLS_SM_Pattern_Parameter>> #Orange {
+  }
+  +class "PAR3 LEGACY_SETTING = 'githubToken' (section 'schemaAI')" as PAR3 <<UMLS_SM_Pattern_Parameter>> #Orange {
+  }
+}
+
+together {
+  +class "P1 Persist credentials only in SecretStorage" as P1 <<UMLS_SM_Pattern_Property>> #Orange {
+    {field} never write a credential to settings (user or workspace)
+    {field} nor to globalState / workspaceState
+  }
+  +class "P2 One distinct key per credential" as P2 <<UMLS_SM_Pattern_Property>> #Orange {
+    GitHub token and LLM key use different keys (PAR1, PAR2);
+    {field} writing or deleting one never changes the other
+  }
+  +class "P3 Reject invalid credentials" as P3 <<UMLS_SM_Pattern_Property>> #Orange {
+    {field} empty or whitespace-only values are rejected and nothing is stored;
+    {field} surrounding whitespace is removed before storing
+  }
+  +class "P4 Never expose a credential value" as P4 <<UMLS_SM_Pattern_Property>> #Orange {
+    {field} no credential value in logs, console, Output channel,
+    {field} error messages or user notifications
+  }
+  +class "P5 Migrate and remove legacy plain-text credentials" as P5 <<UMLS_SM_Pattern_Property>> #Orange {
+    {field} a value in the legacy setting (PAR3) is moved to SecretStorage
+    {field} (unless a secret already exists, which is kept) and then removed
+    {field} from both user and workspace settings
+  }
+  +class "P6 Removal is complete" as P6 <<UMLS_SM_Pattern_Property>> #Orange {
+    {field} after deleting a credential it cannot be read again
+    {field} and the other credential is unaffected
+  }
+  +class "P7 Fail closed" as P7 <<UMLS_SM_Pattern_Property>> #Orange {
+    {field} if SecretStorage fails the operation fails with an error that does
+    {field} not contain the value; there is no fallback to insecure storage;
+    {field} the legacy setting is removed only after the secret was stored
+  }
+}
+
+' ---------------------------------------------------------------- test model
+together {
+  +class "T1 Storing a GitHub token" as T1 <<UMLS_TM_Test>> #LightGray {
+    {field} expected: the token is in SecretStorage under PAR1
+  }
+  +class "T2 Storing credentials does not touch settings or state" as T2 <<UMLS_TM_Test>> #LightGray {
+    {field} expected: no write to settings, globalState or workspaceState
+  }
+  +class "T3 Storing both credentials" as T3 <<UMLS_TM_Test>> #LightGray {
+    {field} expected: two different keys; overwriting or deleting one
+    {field} leaves the other unchanged
+  }
+  +class "T4 Storing empty / whitespace values" as T4 <<UMLS_TM_Test>> #LightGray {
+    {field} expected: rejected and nothing stored; padded values stored trimmed
+  }
+  +class "T5 Logs during store, read, delete and migration" as T5 <<UMLS_TM_Test>> #LightGray {
+    {field} expected: no credential value in console or Output channel
+  }
+  +class "T6 Errors and messages" as T6 <<UMLS_TM_Test>> #LightGray {
+    {field} expected: errors and notifications never contain the value
+  }
+  +class "T7 Migration of the legacy setting" as T7 <<UMLS_TM_Test>> #LightGray {
+    {field} expected: value stored in SecretStorage and removed from
+    {field} user and workspace settings
+  }
+  +class "T8 Migration when a secret already exists" as T8 <<UMLS_TM_Test>> #LightGray {
+    {field} expected: existing secret kept, legacy setting still removed
+  }
+  +class "T9 Deleting a credential" as T9 <<UMLS_TM_Test>> #LightGray {
+    {field} expected: it reads as absent; the other credential is intact
+  }
+  +class "T10 SecretStorage fails when storing" as T10 <<UMLS_TM_Test>> #LightGray {
+    {field} expected: operation rejected, nothing written to settings or state
+  }
+  +class "T11 SecretStorage fails during migration" as T11 <<UMLS_TM_Test>> #LightGray {
+    {field} expected: legacy setting kept, error without the value
+  }
+}
+
+' ---------------------------------------------------------------- relationships
+VSCodeExtension -- GitHubToken : manages
+VSCodeExtension -- LLMApiKey : manages
+VSCodeExtension -- Settings : manages
+VSCodeExtension -- Logs : manages
+
+GitHubToken -down- R_Confidentiality : requires
+LLMApiKey -down- R_Confidentiality : requires
+GitHubToken -down- R_Isolation : requires
+LLMApiKey -down- R_Revocability : requires
+R_Confidentiality -down- Confidentiality : mandates
+R_Isolation -down- Integrity : mandates
+R_Revocability -down- NonRecoverability : mandates
+
+A_ReadSettings -up-> Settings : <<exploits>>
+A_ReadLogs -up-> Logs : <<exploits>>
+A_ReadSettings -up-> T_PlainText : <<materializes>>
+A_ReadLogs -up-> T_LogLeak : <<materializes>>
+T_PlainText -up-> Confidentiality : <<threatens>>
+T_LogLeak -up-> Confidentiality : <<threatens>>
+T_Fallback -up-> Confidentiality : <<threatens>>
+T_Confusion -up-> Integrity : <<threatens>>
+T_Residual -up-> NonRecoverability : <<threatens>>
+
+P_SecureSecretStorage -up-> T_PlainText : prevents
+P_SecureSecretStorage -up-> T_LogLeak : prevents
+P_SecureSecretStorage -up-> T_Confusion : prevents
+P_SecureSecretStorage -up-> T_Residual : prevents
+P_SecureSecretStorage -up-> T_Fallback : prevents
+P_SecureSecretStorage -up-> Confidentiality : supports
+P_SecureSecretStorage -up-> Integrity : supports
+P_SecureSecretStorage -up-> NonRecoverability : supports
+
+P_SecureSecretStorage *-- PAR1 : parameter
+P_SecureSecretStorage *-- PAR2 : parameter
+P_SecureSecretStorage *-- PAR3 : parameter
+P_SecureSecretStorage *-- P1 : property
+P_SecureSecretStorage *-- P2 : property
+P_SecureSecretStorage *-- P3 : property
+P_SecureSecretStorage *-- P4 : property
+P_SecureSecretStorage *-- P5 : property
+P_SecureSecretStorage *-- P6 : property
+P_SecureSecretStorage *-- P7 : property
+
+P1 ..> T_PlainText : <<mitigates>>
+P4 ..> T_LogLeak : <<mitigates>>
+P2 ..> T_Confusion : <<mitigates>>
+P6 ..> T_Residual : <<mitigates>>
+P7 ..> T_Fallback : <<mitigates>>
+P5 ..> T_PlainText : <<mitigates>>
+
+T1 ..> P1 : <<verifies>>
+T2 ..> P1 : <<verifies>>
+T3 ..> P2 : <<verifies>>
+T4 ..> P3 : <<verifies>>
+T5 ..> P4 : <<verifies>>
+T6 ..> P4 : <<verifies>>
+T7 ..> P5 : <<verifies>>
+T8 ..> P5 : <<verifies>>
+T9 ..> P6 : <<verifies>>
+T10 ..> P7 : <<verifies>>
+T11 ..> P7 : <<verifies>>
+@enduml
