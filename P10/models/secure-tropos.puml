@@ -1,0 +1,135 @@
+@startuml secure-tropos
+' ============================================================================
+' P10 - Secure Tropos model
+' Functionality: secure storage of credentials (GitHub token and LLM API key)
+' System under development (SUD): SchemAI credential store, part of the
+' SchemAI VS Code extension (HU-03).
+'
+' Notation (Secure Tropos elements as stereotyped classes):
+'   <<ST_SUD>>              system under development
+'   <<ST_Actor>>            legitimate stakeholder
+'   <<ST_MaliciousActor>>   actor that tries to harm the system or other users
+'   <<ST_Goal>>             goal of an actor
+'   <<ST_SoftGoal>>         quality goal of an actor
+'   <<ST_Resource>>         resource exchanged in a dependency
+'   <<ST_MaliciousGoal>>    goal of a malicious actor (NOT a requirement:
+'                           it describes a threat the system must prevent)
+'   <<ST_SecurityGoal>>     security objective the SUD must satisfy
+'
+' Relationships:
+'   has                     actor -> own goal
+'   depends on (dependum)   depender -> dependee, labelled with what is needed
+'   threatens               malicious goal -> legitimate goal / resource
+'   protects                security goal -> resource / goal
+'   mitigates               security goal -> malicious goal
+' ============================================================================
+!pragma layout smetana
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+hide empty members
+hide circle
+
+' ---------------------------------------------------------------- actors
+together {
+  class "SchemAI credential store" as SUD <<ST_SUD>> #LightBlue
+  class "Developer (user)" as Developer <<ST_Actor>> #LightSkyBlue
+  class "SchemAI team (organisation)" as Team <<ST_Actor>> #LightSkyBlue
+  class "VS Code / OS keychain" as VSCode <<ST_Actor>> #LightSkyBlue
+  class "GitHub API" as GitHub <<ST_Actor>> #LightSkyBlue
+  class "LLM provider" as LLM <<ST_Actor>> #LightSkyBlue
+}
+together {
+  class "Attacker with access to the user's files or repository" as Attacker <<ST_MaliciousActor>> #FF8080
+  class "Malicious or careless observer of logs / screen" as Observer <<ST_MaliciousActor>> #FF8080
+}
+
+' ---------------------------------------------------------------- resources
+together {
+  class "GitHub token" as GitHubToken <<ST_Resource>> #Wheat
+  class "LLM API key" as LLMKey <<ST_Resource>> #Wheat
+  class "Encrypted secret storage" as SecretStore <<ST_Resource>> #Wheat
+}
+
+' ---------------------------------------------------------------- legitimate goals
+together {
+  class "Configure each credential once and reuse it" as G_Configure <<ST_Goal>> #LightYellow
+  class "Remove a credential when no longer wanted" as G_Remove <<ST_Goal>> #LightYellow
+  class "Keep working after updating the extension\n(previous versions stored the token in settings)" as G_Upgrade <<ST_Goal>> #LightYellow
+  class "Credentials of users are never leaked" as G_NoLeak <<ST_SoftGoal>> #LightYellow
+  class "Search public code on behalf of the user" as G_Search <<ST_Goal>> #LightYellow
+  class "Explain license risks with the LLM" as G_Explain <<ST_Goal>> #LightYellow
+}
+
+' ---------------------------------------------------------------- malicious goals
+together {
+  class "Read a credential stored in plain text\n(settings.json, .vscode/ of a repository)" as M_ReadPlain <<ST_MaliciousGoal>> #FFB0B0
+  class "Obtain a credential from logs,\nerror messages or notifications" as M_ReadLogs <<ST_MaliciousGoal>> #FFB0B0
+  class "Use one service's credential against another\n(credential confusion / overwrite)" as M_Confuse <<ST_MaliciousGoal>> #FFB0B0
+  class "Recover a credential the user believes removed" as M_Recover <<ST_MaliciousGoal>> #FFB0B0
+  class "Impersonate the user on GitHub / LLM provider" as M_Impersonate <<ST_MaliciousGoal>> #FFB0B0
+}
+
+' ---------------------------------------------------------------- security goals of the SUD
+together {
+  class "SG1 Credentials are persisted only\nin encrypted secret storage" as SG1 <<ST_SecurityGoal>> #LightGreen
+  class "SG2 Credentials never appear in logs,\nerrors or user messages" as SG2 <<ST_SecurityGoal>> #LightGreen
+  class "SG3 Each credential is isolated\nfrom the others" as SG3 <<ST_SecurityGoal>> #LightGreen
+  class "SG4 Plain-text credentials left by older\nversions are migrated and removed" as SG4 <<ST_SecurityGoal>> #LightGreen
+  class "SG5 A removed credential cannot be recovered" as SG5 <<ST_SecurityGoal>> #LightGreen
+  class "SG6 Only valid credentials are stored" as SG6 <<ST_SecurityGoal>> #LightGreen
+}
+
+' ---------------------------------------------------------------- actor goals
+Developer --> G_Configure : has
+Developer --> G_Remove : has
+Developer --> G_Upgrade : has
+Team --> G_NoLeak : has
+GitHub --> G_Search : enables
+LLM --> G_Explain : enables
+
+' ---------------------------------------------------------------- dependencies (depender -> dependee : dependum)
+Developer --> SUD : depends on\n"store my credentials safely"
+SUD --> Developer : depends on\n"provide GitHub token / LLM key"
+SUD --> VSCode : depends on\n"encrypted secret storage"
+VSCode --> SecretStore : provides
+SUD --> GitHub : depends on\n"accept the GitHub token"
+SUD --> LLM : depends on\n"accept the LLM API key"
+Developer --> GitHubToken : owns
+Developer --> LLMKey : owns
+Team --> SUD : depends on\n"no credential leaks"
+
+' ---------------------------------------------------------------- malicious actors and threats
+Attacker --> M_ReadPlain : has
+Attacker --> M_Confuse : has
+Attacker --> M_Recover : has
+Attacker --> M_Impersonate : has
+Observer --> M_ReadLogs : has
+M_ReadPlain ..> GitHubToken : <<threatens>>
+M_ReadPlain ..> LLMKey : <<threatens>>
+M_ReadLogs ..> GitHubToken : <<threatens>>
+M_ReadLogs ..> LLMKey : <<threatens>>
+M_Confuse ..> G_Configure : <<threatens>>
+M_Recover ..> G_Remove : <<threatens>>
+M_ReadPlain ..> M_Impersonate : <<enables>>
+M_ReadLogs ..> M_Impersonate : <<enables>>
+M_Impersonate ..> G_NoLeak : <<threatens>>
+
+' ---------------------------------------------------------------- security goals: what they protect and mitigate
+SUD --> SG1 : must satisfy
+SUD --> SG2 : must satisfy
+SUD --> SG3 : must satisfy
+SUD --> SG4 : must satisfy
+SUD --> SG5 : must satisfy
+SUD --> SG6 : must satisfy
+SG1 --> SecretStore : uses
+SG1 ..> M_ReadPlain : <<mitigates>>
+SG4 ..> M_ReadPlain : <<mitigates>>
+SG4 --> G_Upgrade : supports
+SG2 ..> M_ReadLogs : <<mitigates>>
+SG3 ..> M_Confuse : <<mitigates>>
+SG5 ..> M_Recover : <<mitigates>>
+SG5 --> G_Remove : supports
+SG6 --> G_Configure : supports
+SG1 --> G_NoLeak : supports
+SG2 --> G_NoLeak : supports
+@enduml

@@ -1,0 +1,6 @@
+# Dependencies and build output (regenerate with: npm install && npm test)
+node_modules/
+out/
+
+# PlantUML jar (download from https://github.com/plantuml/plantuml/releases)
+tools/plantuml.jar
