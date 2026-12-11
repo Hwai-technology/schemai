@@ -82,7 +82,7 @@ Fichero: [`models/security-dsm.puml`](../models/security-dsm.puml). Sigue la est
 ## 4. Ficheros PlantUML y revisión (fases 4 y 5)
 
 - [`models/secure-tropos.puml`](../models/secure-tropos.puml) y [`models/security-dsm.puml`](../models/security-dsm.puml).
-- Se validaron y renderizaron con **PlantUML 1.2025.4** (`java -jar tools/plantuml.jar -checkonly models/*.puml`): sintaxis correcta. Las imágenes están en `report/img/` (PNG y SVG).
+- Se validaron y renderizaron con **PlantUML 1.2025.4** (`java -jar tools/plantuml.jar -checkonly models/*.puml`): sintaxis correcta. El `.jar` no se incluye en la entrega; se descarga de las [releases de PlantUML](https://github.com/plantuml/plantuml/releases). Las imágenes están en `report/img/` (PNG y SVG).
 - **Revisión (fase 5):** aparecen todos los actores y sus objetivos; las dependencias llevan su *dependum*; los actores maliciosos y sus objetivos están en rojo y separados de los objetivos legítimos; el patrón aparece con su objetivo, ámbito, parámetros y propiedades; cada prueba está enlazada (`<<verifies>>`) con la propiedad que verifica.
 - **Corrección manual:** en el DSM, PlantUML interpretaba como "métodos" las líneas con paréntesis dentro de las clases y las reordenaba. Se marcaron como campos con `{field}`; no cambia el contenido.
 - **Visual Paradigm:** los `.puml` se escribieron directamente en PlantUML, como permite el guion ("completar manualmente el código PlantUML"). Para tener los diagramas en Visual Paradigm se importan con el plugin [PlantUML-VP-Plugin](https://github.com/nbourdi/PlantUML-VP-Plugin/). Las notaciones Secure Tropos y DSM se representan como clases estereotipadas, porque el plugin no tiene una notación específica para ellas.
@@ -93,7 +93,7 @@ Fichero: [`models/security-dsm.puml`](../models/security-dsm.puml). Sigue la est
 
 Para que la comparación fuese justa:
 
-- **Mismo modelo de IA** en A y B (Claude Opus, vía Claude Code), cada experimento en una **sesión nueva e independiente**, sin acceso al trabajo previo de modelado, al repositorio de SchemAI ni al otro experimento.
+- **Mismo modelo de IA** en A y B (`claude-opus-5-5`, vía Claude Code), cada experimento en una **sesión nueva e independiente** con la instrucción de no salir de su carpeta. En los registros de ambas sesiones se comprobó que la cumplieron: A no leyó los modelos, y ninguna accedió al código de SchemAI ni al otro experimento.
 - **Mismo esqueleto de proyecto** en ambos (TypeScript 4.9, Mocha 10, `@types/vscode`; `package.json` y `tsconfig.json` idénticos), versionado con git antes de empezar para poder ver exactamente qué generó la IA.
 - **Mismos requisitos funcionales y restricciones técnicas** (RF1–RF6). El prompt de B solo añade los dos modelos (en `context/`) y las instrucciones para usarlos, tomadas del ejemplo del guion.
 - **Mismas instrucciones operativas** en ambos: leer `PROMPT.md`, trabajar solo dentro de su carpeta, no tocar `package.json`/`tsconfig.json` ni instalar paquetes, ejecutar `npm test` hasta que pase y no hacer commits.
@@ -195,7 +195,7 @@ Que todos los tests pasen no demuestra que la implementación sea segura. Para m
 - La IA **interpretó correctamente los diagramas**, incluidas las relaciones `<<verifies>>` entre tests y propiedades: nombró sus tests T1–T11 y los agrupó por propiedad. Ayudó que los `.puml` llevan el contenido como texto (nombres y descripciones), no solo cajas y flechas.
 - **B añadió una regla que el DSM no pide** (rechazar espacios internos y caracteres de control). Es razonable para tokens, pero es justo lo que el guion pide evitar: requisitos no acordados. Hay que revisarlo, no aceptarlo sin más.
 - Con un modelo grande, el texto solo ya cubre gran parte de la seguridad "habitual"; la diferencia se concentra en los casos menos obvios y en las pruebas.
-- **Limitaciones del experimento:** es una única ejecución de cada experimento (la IA no es determinista), y la funcionalidad es pequeña. Además, el patrón y las mutaciones los definió el mismo grupo que evalúa, lo que puede favorecer a B. Para conclusiones más sólidas habría que repetir cada experimento varias veces.
+- **Limitaciones del experimento:** es una única ejecución de cada experimento (la IA no es determinista), y la funcionalidad es pequeña. Además, los modelos, las mutaciones y la evaluación tienen el mismo origen, lo que puede favorecer a B: las mutaciones comprueban justo las propiedades que B recibió en el DSM. Para conclusiones más sólidas habría que repetir cada experimento varias veces.
 
 **7. Valoración de la estrategia.** Sí: usar modelos de ingeniería de software y seguridad como contexto **mejora sobre todo las pruebas y los casos de seguridad menos obvios**, que es donde el desarrollo asistido por IA es más débil.
 - **Ventajas:** requisitos de seguridad explícitos y trazables (propiedad → código → test), pruebas que se pueden revisar contra el DSM, y menos dependencia de lo que la IA "decida" considerar importante.
@@ -218,10 +218,10 @@ Como grupo, recomendaríamos usar este enfoque en las funcionalidades con riesgo
 ```
 P10-ContextEngineering/
 ├── models/                 secure-tropos.puml, security-dsm.puml
-├── experiment-A/           proyecto del Experimento A (git: esqueleto → salida original de la IA)
-├── experiment-B/           proyecto del Experimento B (ídem, con context/*.puml)
+├── experiment-A/           proyecto del Experimento A (salida original de la IA)
+├── experiment-B/           proyecto del Experimento B (salida original de la IA, con context/*.puml)
 ├── template/               esqueleto común de A y B
-├── tools/                  plantuml.jar, mutation-audit.js
+├── tools/                  mutation-audit.js
 └── report/                 INFORME-P10.md, img/ (PNG y SVG), evidence/ (salidas de npm test y de la auditoría)
 ```
 
