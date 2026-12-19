@@ -421,7 +421,14 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
     // A new analysis of this range replaces its previous alerts; other ranges keep theirs.
     diagnosticsManager.clearRange(uri, range);
     historyManager.releaseRange(uri, range);
-    const alerts: AlertInput[] = outcome.findings.map((finding) => ({ ...finding, uri, range }));
+    const found: AlertInput[] = outcome.findings.map((finding) => ({ ...finding, uri, range }));
+    // The pipeline gives one finding per source repo. Analyze File covers the whole document,
+    // so a source it already has an alert from (e.g. from the paste that brought the code in,
+    // shown or ignored) is the same code: it gets no second alert (uri + range + source repo).
+    const wholeDocument = item.isManual === true && !item.range;
+    const alerts = wholeDocument
+      ? found.filter((alert) => !historyManager.hasAlertFrom(uri, alert.sourceRepo))
+      : found;
     for (const alert of alerts) {
       if (alert.severity !== 'low') {
         diagnosticsManager.report(alert);
@@ -429,13 +436,20 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
     }
     refreshAlertViews(uri);
 
-    if (alerts.length === 0) {
+    if (found.length === 0) {
       if (item.isManual) {
         const threshold = Math.round(SettingsManager.getSimilarityThreshold(schemaConfig()) * 100);
         void vs.window.showInformationMessage(
           `SchemAI: Code analyzed — no public GitHub source found with at least ${threshold}% similarity.`
         );
       }
+      return;
+    }
+    if (alerts.length === 0) {
+      const sources = found.map((alert) => `${alert.license} (${alert.sourceRepo})`).join(', ');
+      void vs.window.showInformationMessage(
+        `SchemAI: Code analyzed — ${sources} is already reported for this file; see Problems or the SchemAI history.`
+      );
       return;
     }
 

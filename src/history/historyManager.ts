@@ -112,6 +112,13 @@ export class HistoryManager {
     }
   }
 
+  /** True when the document has an alert from `sourceRepo` in the history, shown or ignored. */
+  public hasAlertFrom(uri: vscode.Uri, sourceRepo: string): boolean {
+    return [...this.activeAlerts.values(), ...this.ignoredAlerts.values()].some(
+      (alert) => alert.uri.toString() === uri.toString() && alert.sourceRepo === sourceRepo
+    );
+  }
+
   /** Ids of the active alerts shown exactly at `range` of `uri` (the alert a quick fix acts on). */
   public activeRecordIdsAt(uri: vscode.Uri, range: vscode.Range): string[] {
     const same = (a: vscode.Position, b: vscode.Position) => a.line === b.line && a.character === b.character;
