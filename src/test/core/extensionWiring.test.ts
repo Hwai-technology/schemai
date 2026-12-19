@@ -59,6 +59,10 @@ const state = {
   cancelled: false,
   /** Text of the selection; the 2-line GPL header when unset. */
   selectionText: undefined as string | undefined,
+  /** Ranges passed to editor.setDecorations, in call order. */
+  decorations: [] as unknown[][],
+  /** Hover providers registered by activate(), in order. */
+  hoverProviders: [] as Array<{ provideHover(document: unknown, position: unknown): unknown }>,
   diagnostics: new Map<string, unknown[]>(),
   configurationListeners: [] as Array<(event: { affectsConfiguration(section: string): boolean }) => void>
 };
@@ -78,7 +82,9 @@ const editor = {
     getText: () => state.selectionText ?? TWO_LINE_GPL_SELECTION
   },
   selection: new Range(3, 0, 4, 30),
-  setDecorations: () => undefined
+  setDecorations: (_type: unknown, ranges: unknown[]) => {
+    state.decorations.push(ranges);
+  }
 };
 
 const fakeVsCode: any = {
@@ -99,7 +105,10 @@ const fakeVsCode: any = {
       clear: () => state.diagnostics.clear(),
       dispose: () => undefined
     }),
-    registerHoverProvider: () => ({ dispose: () => undefined }),
+    registerHoverProvider: (_selector: unknown, provider: { provideHover(document: unknown, position: unknown): unknown }) => {
+      state.hoverProviders.push(provider);
+      return { dispose: () => undefined };
+    },
     registerCodeActionsProvider: () => ({ dispose: () => undefined })
   },
   window: {
@@ -412,6 +421,31 @@ describe('extension: Phase 3 wiring', () => {
 
       assert.deepStrictEqual(state.quickPicks, []);
       assert.ok(state.shown.some((s) => /no ignored alerts/i.test(s.message)), JSON.stringify(state.shown));
+    });
+  });
+
+  describe('the Ignore quick fix (review #83 B6, already on main)', () => {
+    type StoredRecord = { id: string; reviewStatus: string };
+    const records = () => (workspaceState.get(HISTORY_STORAGE_KEY) as StoredRecord[] | undefined) ?? [];
+
+    it('removes the alert from Problems, the underline and the hover at once, without a duplicate record', async () => {
+      await run('schemaAI.analyzeSelection');
+      await waitFor(() => diagnosticsOfEditedDocument().length === 1, 'the alert');
+      const [diagnostic] = diagnosticsOfEditedDocument() as Array<{ range: Range }>;
+      const inside = new Position(3, 1);
+      const hover = state.hoverProviders[0];
+      assert.ok(hover.provideHover({ uri: EDITED_DOCUMENT }, inside), 'the hover is shown before Ignore');
+      const recordsBefore = records().length;
+      state.decorations = [];
+
+      await run('schemaAI.ignoreAlert', EDITED_DOCUMENT, diagnostic.range);
+
+      assert.deepStrictEqual(diagnosticsOfEditedDocument(), [], 'gone from Problems');
+      assert.strictEqual(hover.provideHover({ uri: EDITED_DOCUMENT }, inside), undefined, 'gone from the hover');
+      assert.ok(state.decorations.length > 0, 'the underline is redrawn');
+      assert.ok(state.decorations.every((ranges) => ranges.length === 0), JSON.stringify(state.decorations));
+      assert.strictEqual(records().length, recordsBefore, 'the alert keeps its single history record');
+      assert.strictEqual(records()[records().length - 1].reviewStatus, 'FALSE_POSITIVE');
     });
   });
 
