@@ -4,6 +4,7 @@ import { LicenseDetector, NO_LICENSE_LABEL } from '../licenses/licenseDetector';
 import { RiskEngine } from '../licenses/riskEngine';
 import { AuthenticationError, GitHubApiError, NetworkError, RateLimitError } from '../network/errors';
 import type { RateLimitResponse, RateLimitResult } from '../network/rateLimitHandler';
+import { hasEnoughDistinctiveCode } from '../search/searchQuery';
 import { SearchCandidateContent, SimilarityCalculator } from '../search/similarity';
 import { LicenseInfo, NO_LICENSE, RiskSeverity, SourceMatch } from '../types';
 
@@ -118,7 +119,7 @@ const bestPerRepository = (matches: readonly SourceMatch[]): SourceMatch[] => {
  * Analyses a code fragment:
  * 1. too short -> nothing to do;
  * 2. an embedded license header -> reported as is, without network calls;
- * 3. no query can be built from the code -> not checked;
+ * 3. fewer than 8 distinctive identifiers, or no query can be built -> not checked;
  * 4. otherwise GitHub code search -> similarity of each candidate file ->
  *    license of the best matching repositories -> risk for the user's policy.
  *
@@ -156,10 +157,10 @@ export class AnalysisPipeline {
       return { status: 'not-signed-in', findings: [] };
     }
 
-    // Nothing that may be sent to GitHub (only strings, comments, secrets or short names):
-    // the code is not checked, which is never the same as "no source found".
+    // Too little distinctive code (imports, keywords, a few names), or nothing that may be sent
+    // to GitHub: the code is not checked, which is never the same as "no source found".
     const query = SimilarityCalculator.buildOptimizedQuery(text);
-    if (!query) {
+    if (!query || !hasEnoughDistinctiveCode(text)) {
       return { status: 'not-checked', notCheckedReason: 'insufficient-code', findings: [] };
     }
 

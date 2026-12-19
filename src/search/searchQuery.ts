@@ -168,3 +168,59 @@ export function buildSearchQuery(fragment: string): string {
   }
   return chosen.join(' ');
 }
+
+/** Fewer distinct identifiers than this are too common to tell where code comes from. */
+export const MIN_DISTINCTIVE_IDENTIFIERS = 8;
+
+/** Reserved words of the common languages (3+ characters): they say nothing about the origin. */
+const KEYWORDS = new Set([
+  // JavaScript / TypeScript
+  'abstract', 'any', 'async', 'await', 'boolean', 'break', 'case', 'catch', 'class', 'const', 'continue',
+  'debugger', 'declare', 'default', 'delete', 'else', 'enum', 'export', 'extends', 'false', 'finally', 'for',
+  'from', 'function', 'get', 'implements', 'import', 'instanceof', 'interface', 'keyof', 'let', 'namespace',
+  'never', 'new', 'null', 'private', 'protected', 'public', 'readonly', 'require', 'return', 'set', 'static',
+  'super', 'switch', 'this', 'throw', 'true', 'try', 'type', 'typeof', 'undefined', 'var', 'void', 'while',
+  'with', 'yield',
+  // Python
+  'and', 'not', 'def', 'del', 'elif', 'except', 'global', 'lambda', 'nonlocal', 'pass', 'raise', 'self',
+  'None', 'True', 'False',
+  // Java / C# / C / C++ / Go / Rust / PHP / Ruby
+  'bool', 'byte', 'char', 'double', 'final', 'float', 'goto', 'int', 'long', 'native', 'package', 'short',
+  'signed', 'sizeof', 'struct', 'synchronized', 'throws', 'transient', 'typedef', 'union', 'unsigned',
+  'volatile', 'using', 'virtual', 'override', 'internal', 'sealed', 'string', 'object', 'func', 'chan', 'defer',
+  'map', 'range', 'select', 'impl', 'mut', 'pub', 'use', 'crate', 'trait', 'where', 'loop', 'match', 'mod',
+  'echo', 'elseif', 'foreach', 'endif', 'include', 'include_once', 'require_once', 'unless', 'until', 'end',
+  'begin', 'then', 'nil'
+]);
+
+/** Lines that only bring names from elsewhere (imports, re-exports, packages): boilerplate. */
+const BOILERPLATE_LINES: readonly RegExp[] = [
+  /^\s*import\b/,
+  /^\s*from\s+[\w.]+\s+import\b/,
+  /\brequire\s*\(/,
+  /^\s*(?:require|require_once|include|include_once)\b/,
+  /^\s*export\b.*\bfrom\b/,
+  /^\s*export\s*\{[^}]*\}\s*;?\s*$/,
+  /^\s*export\s+default\s+[A-Za-z_$][\w$]*\s*;?\s*$/,
+  /^\s*using\s+[\w.]+\s*;/,
+  /^\s*package\s+[\w.]+\s*;?\s*$/,
+  /^\s*use\s+[\w:\\{}, ]+;/
+];
+
+/**
+ * Distinct identifiers that may tell where a fragment comes from: not in a
+ * string, comment or secret, not a language keyword, not on an import /
+ * require / re-export line.
+ */
+export function distinctiveIdentifiers(fragment: string): Set<string> {
+  const code = sanitizeForSearch(fragment)
+    .split('\n')
+    .filter((line) => !BOILERPLATE_LINES.some((pattern) => pattern.test(line)))
+    .join('\n');
+  return new Set(searchableIdentifiers(code).filter((token) => !KEYWORDS.has(token)));
+}
+
+/** True when the fragment has enough distinctive identifiers to be worth a GitHub search. */
+export function hasEnoughDistinctiveCode(fragment: string): boolean {
+  return distinctiveIdentifiers(fragment).size >= MIN_DISTINCTIVE_IDENTIFIERS;
+}
