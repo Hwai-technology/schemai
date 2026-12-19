@@ -39,6 +39,8 @@ export interface ManualAnalysisResult {
   readonly analyzedCount: number;
   readonly totalCount: number;
   readonly summary: string;
+  /** Fragments whose analysis says the code was not checked (compile-only stub, review B2). */
+  readonly notCheckedCount?: number;
 }
 
 export type SearchFunction = (
