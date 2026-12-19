@@ -162,7 +162,7 @@ export class AnalysisPipeline {
       };
     }
 
-    if (!(await this.deps.getToken())) {
+    if (!(await this.hasToken())) {
       return { status: 'not-signed-in', findings: [] };
     }
 
@@ -222,6 +222,15 @@ export class AnalysisPipeline {
         reason
       };
     });
+  }
+
+  /** A session that cannot be read (getSession rejects) counts as signed out, so the user is told. */
+  private async hasToken(): Promise<boolean> {
+    try {
+      return Boolean(await this.deps.getToken());
+    } catch {
+      return false;
+    }
   }
 
   private async retryTime(error: RateLimitError): Promise<Date | undefined> {
