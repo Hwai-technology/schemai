@@ -101,6 +101,10 @@ export class HistoryManager {
    * An alert ignored in a previous session has no live document data any more, so only its
    * status changes; the diagnostic comes back the next time that code is analysed.
    */
+  public releaseRange(_uri: vscode.Uri, _range: vscode.Range): void {
+    // Not implemented yet.
+  }
+
   public async restore(id: string): Promise<boolean> {
     if (!this.getIgnored().some((record) => record.id === id)) {
       return false;
