@@ -96,14 +96,18 @@ export class HistoryManager {
   }
 
   /**
-   * Forgets the active alerts of a range that was analysed again: they are no
-   * longer shown, so a later redraw must not bring them back. Their records
-   * stay in the audit history.
+   * Forgets the active and ignored alerts of a range that was analysed again:
+   * neither a later redraw nor a restore may bring them back onto the new
+   * code. Their records stay in the audit history (a restore still sets the
+   * record pending, like an alert ignored in a previous session).
    */
   public releaseRange(uri: vscode.Uri, range: vscode.Range): void {
-    for (const [id, alert] of this.activeAlerts) {
-      if (alert.uri.toString() === uri.toString() && rangesOverlap(alert.range, range)) {
-        this.activeAlerts.delete(id);
+    // Ignored alerts too: restoring one later must not put it back on the new code.
+    for (const alerts of [this.activeAlerts, this.ignoredAlerts]) {
+      for (const [id, alert] of alerts) {
+        if (alert.uri.toString() === uri.toString() && rangesOverlap(alert.range, range)) {
+          alerts.delete(id);
+        }
       }
     }
   }
