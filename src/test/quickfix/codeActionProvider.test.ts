@@ -206,3 +206,37 @@ describe('SchemAIQuickFixProvider: attribution edit and ignore command (HU-15 T1
     );
   });
 });
+
+describe('SchemAIQuickFixProvider: attribution diff preview with confirmation (HU-15 T2)', () => {
+  /** Like FakeWorkspaceEdit, but also records the entry metadata (4th argument of insert). */
+  class MetadataWorkspaceEdit {
+    public readonly inserts: { text: string; metadata?: { needsConfirmation: boolean; label: string; description?: string } }[] = [];
+
+    public insert(_uri: unknown, _position: FakePosition, text: string, metadata?: { needsConfirmation: boolean; label: string }): void {
+      this.inserts.push({ text, metadata });
+    }
+  }
+
+  const actionsWithMetadata = (): FakeCodeAction[] =>
+    new SchemAIQuickFixProvider({ ...vscodeApi, WorkspaceEdit: MetadataWorkspaceEdit } as never, lookupOf(reportedAlert())).provideCodeActions(
+      document,
+      range,
+      { diagnostics: [diagnostic('SchemAI')] } as unknown as vscode.CodeActionContext,
+      token
+    ) as unknown as FakeCodeAction[];
+
+  it('asks VS Code to confirm the insert, which shows the Refactor Preview diff before applying it', () => {
+    const attribution = actionsWithMetadata().find((action) => action.title === 'Add attribution comment');
+    const inserts = (attribution?.edit as unknown as MetadataWorkspaceEdit | undefined)?.inserts ?? [];
+
+    assert.strictEqual(inserts.length, 1);
+    assert.strictEqual(inserts[0].metadata?.needsConfirmation, true, 'the edit must not be applied without confirmation');
+    assert.ok(inserts[0].metadata?.label, 'the preview needs a label');
+  });
+
+  it('describes the source in the preview', () => {
+    const attribution = actionsWithMetadata().find((action) => action.title === 'Add attribution comment');
+    const metadata = (attribution?.edit as unknown as MetadataWorkspaceEdit).inserts[0].metadata;
+    assert.ok(metadata?.description?.includes('torvalds/linux'), JSON.stringify(metadata));
+  });
+});
