@@ -356,6 +356,7 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
 
     // A new analysis of this range replaces its previous alerts; other ranges keep theirs.
     diagnosticsManager.clearRange(uri, range);
+    historyManager.releaseRange(uri, range);
     const alerts: AlertInput[] = outcome.findings.map((finding) => ({ ...finding, uri, range }));
     for (const alert of alerts) {
       if (alert.severity !== 'low') {

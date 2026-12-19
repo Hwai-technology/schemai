@@ -58,7 +58,7 @@ const isBefore = (a: vscode.Position, b: vscode.Position): boolean =>
   a.line < b.line || (a.line === b.line && a.character < b.character);
 
 /** True when the ranges share at least one character, or are the very same range. */
-const rangesOverlap = (a: vscode.Range, b: vscode.Range): boolean =>
+export const rangesOverlap = (a: vscode.Range, b: vscode.Range): boolean =>
   (samePosition(a.start, b.start) && samePosition(a.end, b.end)) ||
   (isBefore(a.start, b.end) && isBefore(b.start, a.end));
 
