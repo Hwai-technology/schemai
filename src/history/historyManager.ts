@@ -96,13 +96,6 @@ export class HistoryManager {
   }
 
   /**
-   * Undoes a false positive: the record is pending again and its diagnostic is shown again.
-   * Returns `false` (and changes nothing) if the alert is not ignored.
-   *
-   * An alert ignored in a previous session has no live document data any more, so only its
-   * status changes; the diagnostic comes back the next time that code is analysed.
-   */
-  /**
    * Forgets the active alerts of a range that was analysed again: they are no
    * longer shown, so a later redraw must not bring them back. Their records
    * stay in the audit history.
@@ -115,6 +108,13 @@ export class HistoryManager {
     }
   }
 
+  /**
+   * Undoes a false positive: the record is pending again and its diagnostic is shown again.
+   * Returns `false` (and changes nothing) if the alert is not ignored.
+   *
+   * An alert ignored in a previous session has no live document data any more, so only its
+   * status changes; the diagnostic comes back the next time that code is analysed.
+   */
   public async restore(id: string): Promise<boolean> {
     if (!this.getIgnored().some((record) => record.id === id)) {
       return false;
