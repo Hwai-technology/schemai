@@ -609,6 +609,23 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
       assert.deepStrictEqual(diagnosticsOf(document), [], 'the alert of step 1 must not be redrawn');
     });
 
+    it('alerts in every file the same code is pasted into, without searching again (review #83 B7)', async function () {
+      this.timeout(6000);
+      const code = codeNamed('twoFiles');
+      publish('gnu/two-files-checksum', 'GPL-3.0', fileAround(code));
+
+      paste('/work/first.c', code, 0);
+      await waitFor(() => diagnosticsOf('/work/first.c').length === 1, 'the alert in the first file', 3000);
+      const searches = () => github.requests.filter((r) => r.url.includes('/search/code')).length;
+      const searchesAfterFirst = searches();
+
+      paste('/work/second.c', code, 30);
+      await waitFor(() => diagnosticsOf('/work/second.c').length === 1, 'the alert in the second file', 3000);
+
+      assert.strictEqual(diagnosticsOf('/work/first.c').length, 1, 'the first file keeps its alert');
+      assert.strictEqual(searches(), searchesAfterFirst, 'the cached result is reused, GitHub is not searched again');
+    });
+
     it('analyses a paste again after GitHub could not be reached (failed analyses are not cached)', async function () {
       this.timeout(6000);
       const document = '/work/retried.c';
