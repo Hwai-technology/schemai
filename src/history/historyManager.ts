@@ -96,25 +96,44 @@ export class HistoryManager {
   }
 
   /**
+   * Forgets the active and ignored alerts of a range that was analysed again:
+   * neither a later redraw nor a restore may bring them back onto the new
+   * code. Their records stay in the audit history (a restore still sets the
+   * record pending, like an alert ignored in a previous session).
+   */
+  public releaseRange(uri: vscode.Uri, range: vscode.Range): void {
+    // Ignored alerts too: restoring one later must not put it back on the new code.
+    for (const alerts of [this.activeAlerts, this.ignoredAlerts]) {
+      for (const [id, alert] of alerts) {
+        if (alert.uri.toString() === uri.toString() && rangesOverlap(alert.range, range)) {
+          alerts.delete(id);
+        }
+      }
+    }
+  }
+
+  /** True when the document has an alert from `sourceRepo` in the history, shown or ignored. */
+  public hasAlertFrom(uri: vscode.Uri, sourceRepo: string): boolean {
+    return [...this.activeAlerts.values(), ...this.ignoredAlerts.values()].some(
+      (alert) => alert.uri.toString() === uri.toString() && alert.sourceRepo === sourceRepo
+    );
+  }
+
+  /** Ids of the active alerts shown exactly at `range` of `uri` (the alert a quick fix acts on). */
+  public activeRecordIdsAt(uri: vscode.Uri, range: vscode.Range): string[] {
+    const same = (a: vscode.Position, b: vscode.Position) => a.line === b.line && a.character === b.character;
+    return [...this.activeAlerts]
+      .filter(([, alert]) => alert.uri.toString() === uri.toString() && same(alert.range.start, range.start) && same(alert.range.end, range.end))
+      .map(([id]) => id);
+  }
+
+  /**
    * Undoes a false positive: the record is pending again and its diagnostic is shown again.
    * Returns `false` (and changes nothing) if the alert is not ignored.
    *
    * An alert ignored in a previous session has no live document data any more, so only its
    * status changes; the diagnostic comes back the next time that code is analysed.
    */
-  /**
-   * Forgets the active alerts of a range that was analysed again: they are no
-   * longer shown, so a later redraw must not bring them back. Their records
-   * stay in the audit history.
-   */
-  public releaseRange(uri: vscode.Uri, range: vscode.Range): void {
-    for (const [id, alert] of this.activeAlerts) {
-      if (alert.uri.toString() === uri.toString() && rangesOverlap(alert.range, range)) {
-        this.activeAlerts.delete(id);
-      }
-    }
-  }
-
   public async restore(id: string): Promise<boolean> {
     if (!this.getIgnored().some((record) => record.id === id)) {
       return false;
@@ -125,7 +144,10 @@ export class HistoryManager {
     if (alert) {
       this.ignoredAlerts.delete(id);
       this.activeAlerts.set(id, alert);
-      this.alerts.report(alert);
+      // Same rule as redrawDocument: low findings stay in the history, never in Problems.
+      if (alert.severity !== 'low') {
+        this.alerts.report(alert);
+      }
     }
     this.notifyHistoryChanged();
     return true;
