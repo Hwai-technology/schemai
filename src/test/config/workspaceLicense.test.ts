@@ -1,5 +1,7 @@
 import 'mocha';
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as path from 'path';
 import type * as vscode from 'vscode';
 import type { ConfigurationWriter } from '../../config/configManager';
 import { PROJECT_LICENSE_SETTING } from '../../config/settings';
@@ -258,5 +260,46 @@ describe('offering the workspace license on activation (HU-01 T4 wiring)', () =>
     const { dependencies, messages } = fakeDependencies(APPLY_DETECTED_LICENSE_ACTION);
     assert.strictEqual(await offerWorkspaceLicense(fakeWorkspace({}), dependencies, 'MIT'), undefined);
     assert.deepStrictEqual(messages, []);
+  });
+});
+
+describe('detectLicenseFromText with the full official SPDX texts (review #83 B1)', () => {
+  // Fixtures live in src/ (not copied to out/ by tsc): resolve them from the compiled test.
+  const FIXTURES = path.resolve(__dirname, '../../../src/test/fixtures/licenses');
+  const fixture = (id: string): string => fs.readFileSync(path.join(FIXTURES, `${id}.txt`), 'utf8');
+
+  const OFFICIAL = ['GPL-3.0', 'GPL-2.0', 'LGPL-3.0', 'LGPL-2.1', 'AGPL-3.0', 'MPL-2.0', 'MIT', 'Apache-2.0', 'BSD-3-Clause'];
+
+  for (const id of OFFICIAL) {
+    it(`detects the official ${id} text as ${id}`, () => {
+      assert.strictEqual(detectLicenseFromText(fixture(id)), id);
+    });
+  }
+
+  it('reads the title, not other licenses mentioned further down (GPL-3.0 mentions Affero and Lesser)', () => {
+    const gpl3 = fixture('GPL-3.0');
+    assert.ok(/GNU Affero General Public License/i.test(gpl3) && /GNU Lesser General Public License/i.test(gpl3));
+    assert.strictEqual(detectLicenseFromText(gpl3), 'GPL-3.0');
+  });
+
+  it('respects the version in the title (GPL v2 is not GPL v3, LGPL 2.1 is not LGPL 3)', () => {
+    assert.strictEqual(detectLicenseFromText('GNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991'), 'GPL-2.0');
+    assert.strictEqual(detectLicenseFromText('GNU LESSER GENERAL PUBLIC LICENSE\nVersion 2.1, February 1999'), 'LGPL-2.1');
+    assert.strictEqual(detectLicenseFromText('GNU LESSER GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007'), 'LGPL-3.0');
+  });
+
+  it('does not guess from a license mentioned only after the first lines', () => {
+    const preface = Array.from({ length: 20 }, (_, i) => `Project notes, line ${i + 1}.`).join('\n');
+    assert.strictEqual(detectLicenseFromText(`${preface}\nSee the GNU Affero General Public License for details.`), undefined);
+  });
+
+  it("Yusuf's case: with projectLicense GPL-3.0 and the official GPL-3.0 file, nobody is asked to switch", async () => {
+    const { dependencies, messages, updates } = fakeDependencies(APPLY_DETECTED_LICENSE_ACTION);
+
+    const result = await offerWorkspaceLicense(fakeWorkspace({ LICENSE: fixture('GPL-3.0') }), dependencies, 'GPL-3.0');
+
+    assert.deepStrictEqual(result, { license: 'GPL-3.0', applied: false });
+    assert.deepStrictEqual(messages, []);
+    assert.deepStrictEqual(updates, []);
   });
 });
