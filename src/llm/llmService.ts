@@ -1,7 +1,7 @@
 import type * as vscode from 'vscode';
 import { ChatRequest, LLMFailure, LLMRequestError, postChat } from './chatClient';
 import { buildExplanationMessages, ruleVerdict } from './explanationMessages';
-import { formatExplanation, LicenseExplanation, parseExplanation } from './explanationParser';
+import { EXPLANATION_SCHEMA, formatExplanation, LicenseExplanation, parseExplanation } from './explanationParser';
 import { getFixedLicenseSummary } from './fixedSummaries';
 
 function getVscode(): typeof vscode | undefined {
@@ -108,6 +108,24 @@ const CONTRADICTION = {
   en: '⚠️ The AI verdict does not match SchemAI\'s rules. Review this case manually.',
   es: '⚠️ El veredicto de la IA no coincide con las reglas de SchemAI. Revisa este caso a mano.'
 };
+
+/** How each provider is asked for JSON. The answer is validated in all cases. */
+export function responseFormat(provider: LLMProviderType): Record<string, unknown> {
+  switch (provider) {
+    case 'local':
+      // Small models translate keys or leave them out with plain JSON mode.
+      return {
+        response_format: {
+          type: 'json_schema',
+          json_schema: { name: 'license_explanation', strict: true, schema: EXPLANATION_SCHEMA }
+        }
+      };
+    case 'custom':
+      return {}; // it may not know this parameter
+    default:
+      return { response_format: { type: 'json_object' } };
+  }
+}
 
 /** Answers that may be right if asked again. The rest would fail the same way. */
 const WORTH_RETRYING: readonly LLMFailure[] = ['empty', 'invalid-format'];
@@ -222,8 +240,7 @@ export class LLMService {
         temperature: 0.2,
         max_tokens: 1000,
         stream: false,
-        // A custom server may not know this parameter; its answer is validated anyway.
-        ...(config.provider === 'custom' ? {} : { response_format: { type: 'json_object' } }),
+        ...responseFormat(config.provider),
         ...(config.provider === 'deepseek' ? { thinking: { type: 'disabled' } } : {})
       }
     };

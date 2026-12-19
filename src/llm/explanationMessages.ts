@@ -40,7 +40,8 @@ Restrictions:
 - Write in ${language}, in plain words. Summary: 2 sentences at most. Each list: 1 to 4 items, one sentence each.
 
 Output format: only a JSON object, with no Markdown:
-{"compatibility": "compatible" | "incompatible" | "review", "summary": "...", "obligations": ["..."], "actions": ["..."]}`;
+{"compatibility": "compatible" | "incompatible" | "review", "summary": "...", "obligations": ["..."], "actions": ["..."]}
+Write the keys exactly like this: compatibility, summary, obligations, actions. Do not translate the keys or the value of compatibility; only the other texts are in ${language}.`;
 }
 
 /**

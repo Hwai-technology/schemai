@@ -9,6 +9,21 @@ export interface LicenseExplanation {
 
 const VERDICTS: readonly string[] = ['compatible', 'incompatible', 'review'];
 
+const TEXT_LIST = { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 4 };
+
+/** The agreed structure as a JSON Schema, for servers that can enforce it. */
+export const EXPLANATION_SCHEMA = {
+  type: 'object',
+  properties: {
+    compatibility: { type: 'string', enum: VERDICTS },
+    summary: { type: 'string' },
+    obligations: TEXT_LIST,
+    actions: TEXT_LIST
+  },
+  required: ['compatibility', 'summary', 'obligations', 'actions'],
+  additionalProperties: false
+};
+
 const LABELS = {
   en: {
     verdict: 'Compatibility', obligations: 'Obligations', actions: 'What to do',
