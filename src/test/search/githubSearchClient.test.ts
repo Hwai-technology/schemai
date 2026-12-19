@@ -331,3 +331,54 @@ describe('HU-07 / HU-08: GitHubSearchClient.fetchRepositoryLicense', () => {
         await assert.rejects(new GitHubSearchClient('t', undefined, requester).fetchRepositoryLicense('a/b'), NetworkError);
     });
 });
+
+describe('GitHubSearchClient: a 403 is a rate limit only when GitHub says so (review #82 A4)', () => {
+    const forbidden = (headers: Record<string, string>, message = 'Resource not accessible'): HttpResponse => ({
+        status: 403,
+        headers,
+        body: JSON.stringify({ message })
+    });
+
+    it("skips one file refused with 403 while the quota is left (x-ratelimit-remaining: 4990) and keeps the others", async () => {
+        const { requester } = fakeRequester(
+            (url) => (isSearch(url) ? ok({ items: [searchItem('private/mirror', 'a.c'), searchItem('gnu/checksum', 'b.c')] }) : undefined),
+            (url) => (url.includes('/repos/private/mirror/') ? forbidden({ 'x-ratelimit-remaining': '4990' }) : undefined),
+            (url) => (url.includes('/repos/gnu/checksum/') ? ok('the GPL file') : undefined)
+        );
+
+        const candidates = await new GitHubSearchClient('t', undefined, requester).searchCandidates('q');
+
+        assert.deepStrictEqual(candidates.map((c) => c.repository), ['gnu/checksum']);
+    });
+
+    it('still throws a RateLimitError for a file refused by the primary rate limit (remaining 0)', async () => {
+        const { requester } = fakeRequester(
+            (url) => (isSearch(url) ? ok({ items: [searchItem('a/b', 'c.js')] }) : undefined),
+            (url) => (isContents(url) ? forbidden({ 'x-ratelimit-remaining': '0' }) : undefined)
+        );
+        await assert.rejects(new GitHubSearchClient('t', undefined, requester).searchCandidates('q'), RateLimitError);
+    });
+
+    it('throws a RateLimitError for a secondary rate limit (message or retry-after), even with quota left', async () => {
+        const secondary = fakeRequester((url) =>
+            isSearch(url)
+                ? forbidden({ 'x-ratelimit-remaining': '25' }, 'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.')
+                : undefined
+        );
+        await assert.rejects(new GitHubSearchClient('t', undefined, secondary.requester).searchCandidates('q'), RateLimitError);
+
+        const retryAfter = fakeRequester((url) => (isSearch(url) ? forbidden({ 'retry-after': '60' }) : undefined));
+        await assert.rejects(new GitHubSearchClient('t', undefined, retryAfter.requester).searchCandidates('q'), RateLimitError);
+    });
+
+    it('reports any other 403 on the search as a GitHub error, not as a rate limit', async () => {
+        const { requester } = fakeRequester((url) => (isSearch(url) ? forbidden({ 'x-ratelimit-remaining': '4990' }) : undefined));
+
+        await assert.rejects(new GitHubSearchClient('t', undefined, requester).searchCandidates('q'), (error: unknown) => {
+            assert.ok(error instanceof GitHubApiError, `got ${String(error)}`);
+            assert.ok(!(error instanceof RateLimitError));
+            assert.strictEqual(error.status, 403);
+            return true;
+        });
+    });
+});
