@@ -1,5 +1,6 @@
 import 'mocha';
 import * as assert from 'assert';
+import { EventEmitter } from 'events';
 import type * as vscode from 'vscode';
 
 // Lazy require('vscode') calls inside the extension resolve to the fake below.
@@ -58,6 +59,8 @@ const state = {
 };
 
 const commands = new Map<string, (...args: unknown[]) => unknown>();
+/** Listeners of vscode.workspace.onDidChangeTextDocument (the paste monitor), to simulate a real paste. */
+const documentListeners: Array<(event: unknown) => void> = [];
 
 const show = (kind: Shown['kind']) => async (message: string, ...items: string[]) => {
   state.shown.push({ kind, message, items });
@@ -108,7 +111,10 @@ const fakeVsCode: any = {
   },
   workspace: {
     workspaceFolders: [],
-    onDidChangeTextDocument: () => ({ dispose: () => undefined }),
+    onDidChangeTextDocument: (listener: (event: unknown) => void) => {
+      documentListeners.push(listener);
+      return { dispose: () => undefined };
+    },
     onDidCloseTextDocument: () => ({ dispose: () => undefined }),
     onDidChangeConfiguration: () => ({ dispose: () => undefined }),
     getConfiguration: () => ({
@@ -211,8 +217,8 @@ const GPL_CODE = [
 
 const MIT_CODE = GPL_CODE.replace('GPL-3.0-or-later', 'MIT');
 
-const waitFor = async (condition: () => boolean, what: string): Promise<void> => {
-  const deadline = Date.now() + 1500;
+const waitFor = async (condition: () => boolean, what: string, timeoutMs = 1500): Promise<void> => {
+  const deadline = Date.now() + timeoutMs;
   while (!condition()) {
     if (Date.now() > deadline) {
       assert.fail(`timed out waiting for ${what}; shown: ${JSON.stringify(state.shown)}`);
@@ -381,5 +387,242 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
     assert.ok(state.shown[0].message.includes('NOT checked'), state.shown[0].message);
     assert.deepStrictEqual(state.shown[0].items, ['Sign in']);
     assert.strictEqual(state.diagnostics.size, 0);
+  });
+
+  /**
+   * Review #82 A10: signed in, with a fake GitHub behind the real HTTP
+   * requester. https.get is replaced for this block only, so nothing can
+   * reach the internet even if the wiring is broken. These tests fail if the
+   * threshold is ignored, the requester is removed, releaseRange is removed
+   * or a failed analysis is cached.
+   */
+  describe('signed in, with a fake GitHub behind the HTTP requester (review #82 A10)', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const https = require('https');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const http = require('http');
+    const realHttpsGet = https.get;
+    const realHttpGet = http.get;
+
+    interface FakeAnswer {
+      status: number;
+      body: string;
+      headers?: Record<string, string>;
+    }
+
+    const github = {
+      /** Repository -> [path, file content] returned by the code search and the contents API. */
+      files: new Map<string, { path: string; content: string }>(),
+      /** Repository -> SPDX id from /repos/{repo}/license (absent: 404). */
+      licenses: new Map<string, string>(),
+      /** Repositories the next code search returns. */
+      searchResults: [] as string[],
+      offline: false,
+      requests: [] as Array<{ url: string; authorization?: string }>
+    };
+
+    const answer = (url: URL): FakeAnswer => {
+      if (url.hostname !== 'api.github.com') {
+        return { status: 404, body: '{}' };
+      }
+      if (url.pathname === '/search/code') {
+        const items = github.searchResults.map((repo) => {
+          const file = github.files.get(repo);
+          return {
+            path: file?.path,
+            url: `https://api.github.com/repositories/1/contents/${file?.path}?ref=abc123`,
+            html_url: `https://github.com/${repo}/blob/abc123/${file?.path}`,
+            repository: { full_name: repo }
+          };
+        });
+        return { status: 200, body: JSON.stringify({ total_count: items.length, items }) };
+      }
+      const license = /^\/repos\/([^/]+\/[^/]+)\/license$/.exec(url.pathname);
+      if (license) {
+        const spdx = github.licenses.get(decodeURIComponent(license[1]));
+        return spdx
+          ? { status: 200, body: JSON.stringify({ license: { key: spdx.toLowerCase(), name: spdx, spdx_id: spdx } }) }
+          : { status: 404, body: '{"message":"Not Found"}' };
+      }
+      const contents = /^\/repos\/([^/]+\/[^/]+)\/contents\//.exec(url.pathname);
+      if (contents) {
+        const file = github.files.get(decodeURIComponent(contents[1]));
+        return file ? { status: 200, body: file.content } : { status: 404, body: '' };
+      }
+      return { status: 404, body: '{}' };
+    };
+
+    /** Stands in for https.get: answers from `github`, asynchronously, like a real response. */
+    const fakeGet = (target: URL | string, options: { headers?: Record<string, string> }, callback: (res: unknown) => void) => {
+      const request = new EventEmitter() as EventEmitter & { setTimeout: () => unknown; destroy: (e?: Error) => void };
+      request.setTimeout = () => request;
+      request.destroy = (error?: Error) => {
+        if (error) {
+          request.emit('error', error);
+        }
+      };
+      const url = new URL(String(target));
+      github.requests.push({ url: url.toString(), authorization: options?.headers?.Authorization });
+      setImmediate(() => {
+        if (github.offline) {
+          request.emit('error', new Error('getaddrinfo ENOTFOUND api.github.com'));
+          return;
+        }
+        const reply = answer(url);
+        const response = Object.assign(new EventEmitter(), {
+          statusCode: reply.status,
+          headers: reply.headers ?? {},
+          resume: () => undefined
+        });
+        callback(response);
+        setImmediate(() => {
+          response.emit('data', Buffer.from(reply.body, 'utf8'));
+          response.emit('end');
+        });
+      });
+      return request;
+    };
+
+    /** Ten lines with distinctive identifiers, different for every name. */
+    const codeNamed = (name: string): string =>
+      [
+        `export function ${name}RollingChecksum(payloadBuffer: Uint8Array, windowSize: number): number {`,
+        '  let accumulator = 0;',
+        '  for (let index = 0; index < payloadBuffer.length; index++) {',
+        '    accumulator = (accumulator * 31 + payloadBuffer[index]) % 65535;',
+        '  }',
+        `  const normalisedChecksum = ${name}FinaliseValue(accumulator, windowSize);`,
+        `  ${name}ReportTelemetry(normalisedChecksum, payloadBuffer.length);`,
+        `  ${name}ValidateRange(normalisedChecksum, windowSize);`,
+        `  ${name}PublishResult(normalisedChecksum ^ windowSize, payloadBuffer);`,
+        '  return normalisedChecksum ^ windowSize;',
+        '}'
+      ].join('\n');
+
+    /** A whole file around the copied code, as GitHub would serve it. */
+    const fileAround = (code: string): string =>
+      ['#include <stdint.h>', 'static int helperRoutine(int value) { return value * 2; }', code, 'static int trailingRoutine(void) { return 0; }'].join('\n');
+
+    const publish = (repo: string, spdx: string, content: string): void => {
+      github.files.set(repo, { path: 'src/checksum.c', content });
+      github.licenses.set(repo, spdx);
+      github.searchResults = [repo];
+    };
+
+    const editorAt = (path: string, fromLine: number) => ({
+      document: { uri: fakeVsCode.Uri.file(path), languageId: 'c', getText: () => '' },
+      selection: new Range(fromLine, 0, fromLine + 10, 0),
+      setDecorations: () => undefined
+    });
+
+    /** What PasteMonitor sees when the user pastes `text` into `path` (an automatic analysis). */
+    const paste = (path: string, text: string, fromLine: number): void => {
+      state.clipboard = text;
+      const event = {
+        document: { uri: fakeVsCode.Uri.file(path), languageId: 'c' },
+        contentChanges: [{ text, range: new Range(fromLine, 0, fromLine + 10, 0) }]
+      };
+      documentListeners.forEach((listener) => listener(event));
+    };
+
+    const diagnosticsOf = (path: string) => state.diagnostics.get(`file://${path}`) ?? [];
+
+    before(() => {
+      https.get = fakeGet;
+      http.get = () => {
+        throw new Error('no plain-http request is expected in this test');
+      };
+    });
+
+    after(() => {
+      https.get = realHttpsGet;
+      http.get = realHttpGet;
+    });
+
+    beforeEach(() => {
+      state.session = { accessToken: 'test-session', account: { label: 'tester' } };
+      github.files.clear();
+      github.licenses.clear();
+      github.searchResults = [];
+      github.offline = false;
+      github.requests = [];
+    });
+
+    it('searches GitHub through the HTTP requester and reports a GPL source as a high alert', async () => {
+      const code = codeNamed('wired');
+      publish('gnu/wired-checksum', 'GPL-3.0', fileAround(code));
+
+      await runCheckLastPasted(code);
+      await waitFor(() => (state.diagnostics.get(UNKNOWN_DOCUMENT) ?? []).length === 1, 'the GPL alert');
+
+      assert.ok(github.requests.some((r) => r.url.startsWith('https://api.github.com/search/code?q=')), JSON.stringify(github.requests));
+      assert.ok(github.requests.every((r) => r.authorization === 'Bearer test-session'));
+      const [diagnostic] = state.diagnostics.get(UNKNOWN_DOCUMENT) ?? [];
+      assert.strictEqual(diagnostic.severity, 0, 'high -> Error');
+      assert.ok(diagnostic.message.includes('GPL-3.0') && diagnostic.message.includes('gnu/wired-checksum'), diagnostic.message);
+    });
+
+    it('applies schemaAI.similarityThreshold: a half-copied file is reported only under a low threshold', async () => {
+      const code = codeNamed('halfway');
+      const firstHalf = code.split('\n').slice(0, 5).join('\n');
+      publish('gnu/halfway-checksum', 'GPL-3.0', fileAround(firstHalf));
+
+      state.config = { similarityThreshold: 0.8 };
+      await runCheckLastPasted(code);
+      await waitFor(() => state.shown.length > 0, 'the result message');
+      assert.ok(/no public GitHub source found with at least 80%/.test(state.shown[0].message), state.shown[0].message);
+      assert.strictEqual(state.diagnostics.size, 0, 'below the threshold: no alert');
+
+      state.shown = [];
+      state.config = { similarityThreshold: 0.3 };
+      await runCheckLastPasted(code);
+      await waitFor(() => (state.diagnostics.get(UNKNOWN_DOCUMENT) ?? []).length === 1, 'the alert above the lower threshold');
+    });
+
+    it('an alert replaced by a new analysis of its range never comes back (releaseRange)', async function () {
+      this.timeout(5000);
+      const document = '/work/replaced.c';
+      fakeVsCode.window.activeTextEditor = editorAt(document, 10);
+
+      // 1. GPL code in lines 10-20: high alert.
+      const gplCode = codeNamed('replacedGpl');
+      publish('gnu/replaced-gpl', 'GPL-3.0', fileAround(gplCode));
+      await runCheckLastPasted(gplCode);
+      await waitFor(() => diagnosticsOf(document).length === 1, 'the first GPL alert');
+
+      // 2. The same lines now hold MIT code: the GPL alert goes away.
+      const mitCode = codeNamed('replacedMit');
+      publish('mit/replaced-mit', 'MIT', fileAround(mitCode));
+      await runCheckLastPasted(mitCode);
+      await waitFor(() => diagnosticsOf(document).length === 0, 'the GPL alert to be replaced');
+
+      // 3. Another GPL alert lower in the file, which the user ignores: the document is redrawn.
+      fakeVsCode.window.activeTextEditor = editorAt(document, 40);
+      state.answer = '🛡️ Ignore Alert';
+      const otherGpl = codeNamed('replacedOther');
+      publish('gnu/replaced-other', 'GPL-3.0', fileAround(otherGpl));
+      await runCheckLastPasted(otherGpl);
+      // The warning is shown after the alert is reported; the fake clicks Ignore at once.
+      await waitFor(() => state.shown.some((m) => m.message.includes('gnu/replaced-other')), 'the second GPL warning');
+      await waitFor(() => diagnosticsOf(document).length === 0, 'the redraw after Ignore, without the replaced alert');
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.deepStrictEqual(diagnosticsOf(document), [], 'the alert of step 1 must not be redrawn');
+    });
+
+    it('analyses a paste again after GitHub could not be reached (failed analyses are not cached)', async function () {
+      this.timeout(6000);
+      const document = '/work/retried.c';
+      const code = codeNamed('retried');
+      publish('gnu/retried-checksum', 'GPL-3.0', fileAround(code));
+
+      github.offline = true;
+      paste(document, code, 0);
+      await waitFor(() => state.shown.some((s) => /Could not reach GitHub/.test(s.message)), 'the offline warning', 3000);
+      assert.deepStrictEqual(diagnosticsOf(document), []);
+
+      github.offline = false;
+      paste(document, code, 0);
+      await waitFor(() => diagnosticsOf(document).length === 1, 'the GPL alert of the second paste', 3000);
+    });
   });
 });
