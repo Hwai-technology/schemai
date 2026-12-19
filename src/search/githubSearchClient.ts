@@ -1,6 +1,7 @@
 import { LicenseDetector, NO_LICENSE_LABEL } from '../licenses/licenseDetector';
 import { AuthenticationError, GitHubApiError, NetworkError, RateLimitError } from '../network/errors';
 import type { HttpRequester, HttpResponse } from '../network/httpRequester';
+import { RateLimitHandler } from '../network/rateLimitHandler';
 import { LicenseInfo, NO_LICENSE, SourceMatch } from '../types';
 import { buildSearchQuery } from './searchQuery';
 import type { SearchCandidateContent } from './similarity';
@@ -39,6 +40,18 @@ const refOf = (itemUrl: string | undefined): string | undefined => {
         return undefined;
     }
 };
+
+const rateLimits = new RateLimitHandler();
+
+/**
+ * 429 always; 403 only when GitHub says a limit was hit: no primary quota
+ * left (RateLimitHandler.isRateLimited) or a secondary limit, announced by
+ * its message or a retry-after header. Other 403s are plain refusals.
+ */
+const isRateLimitResponse = (response: HttpResponse): boolean =>
+    rateLimits.isRateLimited(response.status, response.headers) ||
+    (response.status === 403 &&
+        (response.headers['retry-after'] !== undefined || /secondary rate limit/i.test(response.body)));
 
 export class GitHubSearchClient {
     /** License per repository (lower-case full name), kept for the whole session. */
@@ -148,7 +161,9 @@ export class GitHubSearchClient {
             (ref ? `?ref=${encodeURIComponent(ref)}` : '');
         const response = await this.get(contentsUrl, token, 'application/vnd.github.raw');
 
-        if (response.status === 401 || response.status === 403 || response.status === 429) {
+        // Rate limits and a rejected token stop the analysis; any other refusal
+        // (a 403 on one file, 404, 451...) only skips this file.
+        if (response.status === 401 || isRateLimitResponse(response)) {
             this.throwOnError(response);
         }
         if (response.status < 200 || response.status >= 300) {
@@ -188,7 +203,7 @@ export class GitHubSearchClient {
         if (response.status === 401) {
             throw new AuthenticationError();
         }
-        if (response.status === 403 || response.status === 429) {
+        if (isRateLimitResponse(response)) {
             throw new RateLimitError(response.status, response.headers);
         }
         throw new GitHubApiError(response.status);
