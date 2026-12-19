@@ -21,6 +21,13 @@ describe('Improved explanation prompt (P11)', () => {
     }
   });
 
+  // Real run with llama3.2: "obligaciones" instead of "obligations" made the answer invalid.
+  it('asks to keep the JSON keys in English when the answer is in another language', () => {
+    const system = buildExplanationMessages({ ...input, locale: 'es' })[0].content;
+    assert.ok(/keys?[^.]*exactly[^.]*(?:compatibility, summary, obligations, actions)/i.test(system));
+    assert.ok(/do not translate/i.test(system));
+  });
+
   it('grounds the model on the verdict and summary computed by SchemAI', () => {
     const c = context(buildExplanationMessages(input));
     assert.strictEqual(c.compatibility, 'incompatible');

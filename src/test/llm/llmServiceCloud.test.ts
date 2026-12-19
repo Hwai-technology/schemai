@@ -42,6 +42,14 @@ describe('LLMService with a cloud provider (P11)', () => {
     assert.deepStrictEqual(body.thinking, { type: 'disabled' });
   });
 
+  it('makes a local server enforce the structure of the answer, because small models change it', async () => {
+    const { service, sent } = setup({ config: { provider: 'local' } });
+    await service.explainRisk('x', 'GPL-3.0', 'MIT');
+    const format = (sent[0].body as { response_format: { type: string; json_schema: { schema: { required: string[] } } } }).response_format;
+    assert.strictEqual(format.type, 'json_schema');
+    assert.deepStrictEqual(format.json_schema.schema.required, ['compatibility', 'summary', 'obligations', 'actions']);
+  });
+
   it('gives each provider only its own key, and official providers only their own address', async () => {
     const secrets = { 'schemaAI.deepseekApiKey': 'ds', 'schemaAI.llmApiKey': 'oa', 'schemaAI.customLlmApiKey': 'cu' };
     const expected = [
