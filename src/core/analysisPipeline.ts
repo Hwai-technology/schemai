@@ -172,6 +172,10 @@ export class AnalysisPipeline {
       if (error instanceof AuthenticationError) {
         return { status: 'not-signed-in', findings: [] };
       }
+      if (error instanceof GitHubApiError && error.status === 422) {
+        // GitHub refused the query itself (validation): the code was not checked, GitHub is reachable.
+        return { status: 'not-checked', notCheckedReason: 'query-rejected', findings: [] };
+      }
       if (error instanceof NetworkError || error instanceof GitHubApiError) {
         return { status: 'offline', findings: [] };
       }

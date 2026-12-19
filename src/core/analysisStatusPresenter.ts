@@ -31,7 +31,8 @@ export const RETRY_ACTION = 'Retry';
 export const LOGIN_COMMAND = 'schemaAI.login';
 export const INSUFFICIENT_CODE_MESSAGE =
   'SchemAI could not check this fragment: not enough distinctive code to search.';
-export const QUERY_REJECTED_MESSAGE = '';
+export const QUERY_REJECTED_MESSAGE =
+  'SchemAI could not check this fragment: the search query was rejected by GitHub.';
 export const OFFLINE_MESSAGE = 'SchemAI: Could not reach GitHub, the code was NOT checked.';
 
 const defaultFormatTime = (date: Date): string =>
@@ -100,8 +101,10 @@ export function presentAnalysisStatus(
     }
 
     case 'not-checked':
-      // Like a too-short paste, an automatic paste without distinctive code is skipped silently.
-      if (context.isManual) {
+      if (outcome.notCheckedReason === 'query-rejected') {
+        void deps.window.showWarningMessage(QUERY_REJECTED_MESSAGE);
+      } else if (context.isManual) {
+        // Like a too-short paste, an automatic paste without distinctive code is skipped silently.
         void deps.window.showWarningMessage(INSUFFICIENT_CODE_MESSAGE);
       }
       return false;

@@ -145,13 +145,26 @@ export function searchableIdentifiers(sanitized: string): string[] {
 
 /**
  * The GitHub code search query for a fragment: its longest distinctive
- * identifiers, never a literal, comment or secret. Empty when none is usable.
+ * identifiers, never a literal, comment or secret, and at most
+ * MAX_QUERY_LENGTH characters. Empty when none is usable.
  */
 export function buildSearchQuery(fragment: string): string {
-  const tokens = Array.from(new Set(searchableIdentifiers(sanitizeForSearch(fragment))));
-  return tokens
+  const tokens = Array.from(new Set(searchableIdentifiers(sanitizeForSearch(fragment))))
     .filter((token) => token.length >= MIN_QUERY_TOKEN_LENGTH)
-    .sort((a, b) => b.length - a.length)
-    .slice(0, MAX_QUERY_TOKENS)
-    .join(' ');
+    .sort((a, b) => b.length - a.length);
+
+  // Longest identifiers first, while they fit in GitHub's limit; an identifier is never cut.
+  const chosen: string[] = [];
+  let length = 0;
+  for (const token of tokens) {
+    if (chosen.length === MAX_QUERY_TOKENS) {
+      break;
+    }
+    const added = chosen.length === 0 ? token.length : token.length + 1;
+    if (length + added <= MAX_QUERY_LENGTH) {
+      chosen.push(token);
+      length += added;
+    }
+  }
+  return chosen.join(' ');
 }
