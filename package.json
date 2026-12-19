@@ -161,6 +161,11 @@
         "category": "SchemAI"
       },
       {
+        "command": "schemaAI.restoreAlert",
+        "title": "Restore Ignored Alert",
+        "category": "SchemAI"
+      },
+      {
         "command": "schemaAI.explainRiskWithAI",
         "title": "Generate AI License Explanation",
         "category": "SchemAI"
@@ -240,6 +245,11 @@
         {
           "command": "schemaAI.markFalsePositive",
           "when": "view == schemaAI.auditHistoryView && viewItem == pasteAuditEntry",
+          "group": "inline"
+        },
+        {
+          "command": "schemaAI.restoreAlert",
+          "when": "view == schemaAI.auditHistoryView && viewItem == falsePositiveAuditEntry",
           "group": "inline"
         }
       ]

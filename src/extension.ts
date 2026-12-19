@@ -129,6 +129,30 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
           void vs.window.showInformationMessage('SchemAI: Alert marked as false positive.');
         }
       }),
+      // HU-13 T2: undo a false positive, from the history view (inline) or the Command Palette.
+      vs.commands.registerCommand('schemaAI.restoreAlert', async (item?: { entry?: { id: string } }) => {
+        let id = item?.entry?.id;
+        if (!id) {
+          const ignored = historyManager.getIgnored();
+          if (ignored.length === 0) {
+            void vs.window.showInformationMessage('SchemAI: There are no ignored alerts to restore.');
+            return;
+          }
+          const picked = await vs.window.showQuickPick(
+            ignored.map((record) => ({
+              label: `[${record.license || 'UNKNOWN'}] ${record.filePath.split(/[/\\]/).pop() || record.filePath}`,
+              description: record.sourceUrl,
+              detail: record.reason,
+              id: record.id
+            })),
+            { placeHolder: 'Select the ignored alert to restore' }
+          );
+          id = picked?.id;
+        }
+        if (id && (await historyManager.restore(id))) {
+          void vs.window.showInformationMessage('SchemAI: Alert restored.');
+        }
+      }),
       vs.commands.registerCommand('schemaAI.explainRiskWithAI', async () => {
         const records = historyManager.getRecords();
         if (records.length === 0) {

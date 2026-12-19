@@ -12,6 +12,9 @@ const TreeItemBase = (vscode.TreeItem ?? class {
   }
 }) as typeof vscode.TreeItem;
 
+export const AUDIT_ENTRY_CONTEXT_VALUE = 'pasteAuditEntry';
+export const FALSE_POSITIVE_CONTEXT_VALUE = 'falsePositiveAuditEntry';
+
 export class PasteAuditTreeItem extends TreeItemBase {
   constructor(public readonly entry: IAuditRecord) {
     const fileName = entry.filePath.split(/[/\\]/).pop() || entry.filePath;
@@ -70,7 +73,9 @@ export class PasteAuditTreeItem extends TreeItemBase {
       }
     }
 
-    this.contextValue = 'pasteAuditEntry';
+    // False positives offer "restore" instead of "mark as false positive" (HU-13 T2).
+    this.contextValue =
+      entry.reviewStatus === 'FALSE_POSITIVE' ? FALSE_POSITIVE_CONTEXT_VALUE : AUDIT_ENTRY_CONTEXT_VALUE;
   }
 }
 
