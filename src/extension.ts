@@ -540,7 +540,8 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
         configuration: vs.workspace.getConfiguration(SETTINGS_SECTION),
         target: vs.ConfigurationTarget?.Workspace ?? 2
       },
-      SettingsManager.getProjectLicense(schemaConfig())
+      SettingsManager.getProjectLicense(schemaConfig()),
+      context.workspaceState
     ).catch(() => {
       // Non-blocking: activation never fails because of the LICENSE file.
     });

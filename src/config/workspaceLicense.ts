@@ -257,22 +257,28 @@ export async function proposeLicense(
   license: SpdxLicenseId,
   dependencies: LicenseProposalDependencies
 ): Promise<boolean> {
+  return (await askAndApply(license, dependencies)) === APPLY_DETECTED_LICENSE_ACTION;
+}
+
+/** Asks the user, saves the license if accepted, and returns the button chosen (undefined if closed). */
+async function askAndApply(
+  license: SpdxLicenseId,
+  dependencies: LicenseProposalDependencies
+): Promise<string | undefined> {
   const answer = await dependencies.window.showInformationMessage(
     `SchemAI detected "${license}" in the workspace LICENSE file. Use it as the project license?`,
     APPLY_DETECTED_LICENSE_ACTION,
     DISMISS_DETECTED_LICENSE_ACTION
   );
 
-  if (answer !== APPLY_DETECTED_LICENSE_ACTION) {
-    return false;
+  if (answer === APPLY_DETECTED_LICENSE_ACTION) {
+    await ConfigManager.saveProjectLicense(
+      dependencies.configuration,
+      license,
+      dependencies.target
+    );
   }
-
-  await ConfigManager.saveProjectLicense(
-    dependencies.configuration,
-    license,
-    dependencies.target
-  );
-  return true;
+  return answer;
 }
 
 /**
@@ -292,8 +298,10 @@ export async function proposeWorkspaceLicense(
   return { license, applied };
 }
 
-/** Compile-only stubs (review B3). */
+/** workspaceState key: the license the user answered "Not now" to, so it is not proposed again. */
 export const DISMISSED_LICENSE_PROPOSAL_KEY = 'schemaAI.dismissedLicenseProposal';
+
+/** Where the answer is remembered for the workspace (vscode.Memento, e.g. context.workspaceState). */
 export interface ProposalMemory {
   get<T>(key: string): T | undefined;
   update(key: string, value: unknown): Thenable<void>;
@@ -301,14 +309,15 @@ export interface ProposalMemory {
 
 /**
  * Activation entry point: detects the workspace license and proposes it only
- * when it differs from the license already configured, so the user is not
- * asked again on every start.
+ * when it differs from the license already configured and the user has not
+ * answered "Not now" to that same license in this workspace (`memory`), so
+ * the user is not asked again on every start.
  */
 export async function offerWorkspaceLicense(
   workspace: LicenseWorkspace,
   dependencies: LicenseProposalDependencies,
   currentLicense: string,
-  _memory?: ProposalMemory
+  memory?: ProposalMemory
 ): Promise<WorkspaceLicenseProposal | undefined> {
   const license = await detectWorkspaceLicense(workspace);
   if (!license) {
@@ -317,9 +326,16 @@ export async function offerWorkspaceLicense(
   if (license.toUpperCase() === currentLicense.trim().toUpperCase()) {
     return { license, applied: false };
   }
+  // The user already said "Not now" to this very proposal in this workspace.
+  if (memory?.get<string>(DISMISSED_LICENSE_PROPOSAL_KEY) === license) {
+    return { license, applied: false };
+  }
 
-  const applied = await proposeLicense(license, dependencies);
-  return { license, applied };
+  const answer = await askAndApply(license, dependencies);
+  if (answer === DISMISS_DETECTED_LICENSE_ACTION) {
+    await memory?.update(DISMISSED_LICENSE_PROPOSAL_KEY, license);
+  }
+  return { license, applied: answer === APPLY_DETECTED_LICENSE_ACTION };
 }
 
 /**
