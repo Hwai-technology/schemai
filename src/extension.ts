@@ -242,11 +242,20 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
     async (uri: vscode.Uri, range: vscode.Range) => {
       const alert = diagnosticsManager.findAlert(uri, range);
       if (alert) {
-        const record = await historyManager.record(alert);
-        await historyManager.markFalsePositive(record.id);
+        // Ignore the alert's own record(s): a new record would leave the original one
+        // active, and the redraw would show the alert again.
+        const ids = historyManager.activeRecordIdsAt(uri, range);
+        if (ids.length === 0) {
+          ids.push((await historyManager.record(alert)).id);
+        }
+        for (const id of ids) {
+          await historyManager.markFalsePositive(id);
+        }
       } else {
         diagnosticsManager.clear(uri);
       }
+      refreshAlertViews(uri);
+      sidebarProvider?.updateView();
     }
   );
   context.subscriptions.push(ignoreAlertDisposable);
