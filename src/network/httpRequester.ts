@@ -1,5 +1,6 @@
 import * as http from 'http';
 import * as https from 'https';
+import { InvalidRedirectError } from './errors';
 
 /** Raw HTTP answer: status, lower-case headers and the body as text. */
 export interface HttpResponse {
@@ -35,13 +36,27 @@ const flattenHeaders = (headers: http.IncomingHttpHeaders): Record<string, strin
   return flat;
 };
 
-/** Removes the Authorization header (any case) so a token never follows a redirect to another host. */
+/** Removes the Authorization header (any case). */
 const withoutAuthorization = (headers: Record<string, string>): Record<string, string> =>
   Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase() !== 'authorization'));
 
-/** Headers for a redirect (compile-only stub, review A9). */
+/**
+ * Headers for following a redirect: the token is kept only when scheme and
+ * host (with port) stay the same, so it never goes to another server nor
+ * over plain http.
+ */
 export const redirectHeaders = (from: URL, to: URL, headers: Record<string, string>): Record<string, string> =>
-  to.host === from.host ? headers : withoutAuthorization(headers);
+  to.protocol === from.protocol && to.host === from.host ? headers : withoutAuthorization(headers);
+
+/** The URL a redirect points to, or undefined when it cannot be followed (malformed, not http/https). */
+const redirectTarget = (location: string, base: URL): URL | undefined => {
+  try {
+    const target = new URL(location, base);
+    return target.protocol === 'http:' || target.protocol === 'https:' ? target : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 /**
  * Production requester built on Node's http/https modules (no extra
@@ -64,9 +79,12 @@ export function createNodeHttpRequester(options: NodeHttpRequesterOptions = {}):
             reject(new Error(`Too many redirects while requesting ${url.origin}${url.pathname}`));
             return;
           }
-          const next = new URL(location, url);
-          const nextHeaders = next.host === url.host ? headers : withoutAuthorization(headers);
-          get(next, nextHeaders, redirectsLeft - 1).then(resolve, reject);
+          const next = redirectTarget(location, url);
+          if (!next) {
+            reject(new InvalidRedirectError(location));
+            return;
+          }
+          get(next, redirectHeaders(url, next, headers), redirectsLeft - 1).then(resolve, reject);
           return;
         }
 
