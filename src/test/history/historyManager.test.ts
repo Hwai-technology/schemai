@@ -277,3 +277,46 @@ describe('HistoryManager: alerts replaced by a new analysis (HU-07 pipeline)', (
     assert.deepStrictEqual(ctx.shown(), []);
   });
 });
+
+describe('HistoryManager.restore keeps low alerts out of Problems (review #83 B4)', () => {
+  it('restoring a low alert sets it pending again but never shows it in Problems', async () => {
+    const ctx = setup();
+    // Low findings are recorded but never reported (as the analysis does).
+    const low = await ctx.history.record(alert('low', 2, 'MIT is compatible'));
+    await ctx.history.markFalsePositive(low.id);
+
+    const ok = await ctx.history.restore(low.id);
+
+    assert.strictEqual(ok, true);
+    assert.deepStrictEqual(ctx.shown(), []);
+    assert.strictEqual(ctx.history.getRecords().find((r) => r.id === low.id)?.reviewStatus, 'PENDING');
+  });
+});
+
+describe('HistoryManager.releaseRange forgets ignored alerts too (review #83 B5)', () => {
+  it('restoring an alert whose code was replaced and analysed again does not put it on the new code', async () => {
+    const ctx = setup();
+    const old = await reportAndRecord(ctx, alert('high', 1, 'old GPL alert on code that was replaced'));
+    await ctx.history.markFalsePositive(old.id);
+
+    // The code at line 1 is replaced and analysed again: nothing risky is found there now.
+    ctx.alerts.clearRange(fakeUri('file:///copied.ts'), fakeRange(1));
+    ctx.history.releaseRange(fakeUri('file:///copied.ts'), fakeRange(1));
+
+    await ctx.history.restore(old.id);
+
+    assert.deepStrictEqual(ctx.shown(), []);
+    assert.strictEqual(ctx.history.getRecords().find((r) => r.id === old.id)?.reviewStatus, 'PENDING', 'the history entry is restored');
+  });
+
+  it('still restores an ignored alert of another range', async () => {
+    const ctx = setup();
+    const kept = await reportAndRecord(ctx, alert('high', 5, 'ignored alert elsewhere'));
+    await ctx.history.markFalsePositive(kept.id);
+
+    ctx.history.releaseRange(fakeUri('file:///copied.ts'), fakeRange(1));
+    await ctx.history.restore(kept.id);
+
+    assert.ok(ctx.shown().some((m) => m.includes('ignored alert elsewhere')), JSON.stringify(ctx.shown()));
+  });
+});
