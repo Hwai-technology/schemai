@@ -3,7 +3,8 @@ import * as assert from 'assert';
 import {
   AnalysisQueue,
   QueuedAnalysisItem,
-  createPasteAnalysisHandler
+  createPasteAnalysisHandler,
+  DO_NOT_CACHE
 } from '../../analysis/analysisQueue';
 
 const createItem = (id: string, fingerprint: string, text = 'const x = 1;'): QueuedAnalysisItem => ({
@@ -196,6 +197,40 @@ describe('AnalysisQueue (HU-05 T2)', () => {
     await sleep(50);
     assert.strictEqual(processedText, 'function add(a, b) { return a + b; }');
 
+    queue.dispose();
+  });
+});
+
+describe('AnalysisQueue: results that must not be cached (HU-07 pipeline)', () => {
+  it('analyses the same fingerprint again when the worker returned DO_NOT_CACHE', async () => {
+    let analyzeCalls = 0;
+    const queue = new AnalysisQueue({
+      debounceMs: 10,
+      worker: async () => {
+        analyzeCalls++;
+        // e.g. GitHub was unreachable: the code was NOT checked, so a re-paste must check it.
+        return DO_NOT_CACHE;
+      }
+    });
+
+    queue.enqueue(createItem('first', 'offline-fingerprint'));
+    await sleep(40);
+    queue.enqueue(createItem('second', 'offline-fingerprint'));
+    await sleep(40);
+
+    assert.strictEqual(analyzeCalls, 2);
+    queue.dispose();
+  });
+
+  it('still notifies listeners with the DO_NOT_CACHE result', async () => {
+    const results: unknown[] = [];
+    const queue = new AnalysisQueue({ debounceMs: 10, worker: async () => DO_NOT_CACHE });
+    queue.onAnalysisComplete(({ result }) => results.push(result));
+
+    queue.enqueue(createItem('only', 'fp'), true);
+    await sleep(20);
+
+    assert.deepStrictEqual(results, [DO_NOT_CACHE]);
     queue.dispose();
   });
 });

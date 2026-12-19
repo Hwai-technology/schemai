@@ -9,6 +9,13 @@ export interface QueuedAnalysisItem {
   isManual?: boolean;
 }
 
+/**
+ * Worker result meaning "the item was not really analysed" (signed out,
+ * offline, rate limited): it is reported to listeners but never cached, so
+ * the same code is analysed again the next time it is pasted.
+ */
+export const DO_NOT_CACHE: unique symbol = Symbol('schemai.analysisQueue.doNotCache');
+
 export type AnalysisWorker = (item: QueuedAnalysisItem) => Promise<unknown> | unknown;
 
 export interface AnalysisQueueOptions {

@@ -1,7 +1,10 @@
 import * as assert from 'assert';
 import { GitHubSearchClient } from '../../search/githubSearchClient';
 import { mockGitHubSearchResults } from '../mocks/githubSearch.mock'; // Adjust path to where Yunus put githubSearch.mock.ts
-import { SourceMatch } from '../../types';
+import { NO_LICENSE, SourceMatch } from '../../types';
+import { AuthenticationError, GitHubApiError, NetworkError, RateLimitError } from '../../network/errors';
+import type { HttpRequestOptions, HttpResponse } from '../../network/httpRequester';
+import { NO_LICENSE_LABEL } from '../../licenses/licenseDetector';
 
 describe('HU-07 T2: GitHubSearchClient Code Search & Mapping', () => {
     it('calls the /search/code endpoint with the Authorization header and returns SourceMatch[]', async () => {
@@ -45,5 +48,286 @@ describe('HU-07 T2: GitHubSearchClient Code Search & Mapping', () => {
         assert.strictEqual(results.length, 2, 'Should return 2 SourceMatch items from mock');
         assert.strictEqual(results[0].repository, 'test-user/schema-demo');
         assert.strictEqual(results[0].url, 'https://github.com/test-user/schema-demo');
+    });
+});
+
+// ---------------------------------------------------------------------------
+// HU-07: search pipeline (searchCandidates / fetchRepositoryLicense)
+// ---------------------------------------------------------------------------
+
+interface RecordedRequest {
+    url: string;
+    headers: Record<string, string>;
+}
+
+type Route = (url: string) => HttpResponse | Error | undefined;
+
+const ok = (body: unknown, headers: Record<string, string> = {}): HttpResponse => ({
+    status: 200,
+    headers,
+    body: typeof body === 'string' ? body : JSON.stringify(body)
+});
+
+const status = (code: number, headers: Record<string, string> = {}): HttpResponse => ({
+    status: code,
+    headers,
+    body: JSON.stringify({ message: `HTTP ${code}` })
+});
+
+/** Fake HTTP layer: answers each URL from the routes and records every request. */
+const fakeRequester = (...routes: Route[]) => {
+    const requests: RecordedRequest[] = [];
+    const requester = async (url: string, options?: HttpRequestOptions): Promise<HttpResponse> => {
+        requests.push({ url, headers: { ...(options?.headers ?? {}) } });
+        for (const route of routes) {
+            const answer = route(url);
+            if (answer instanceof Error) {
+                throw answer;
+            }
+            if (answer) {
+                return answer;
+            }
+        }
+        return status(404);
+    };
+    return { requester, requests };
+};
+
+const searchItem = (fullName: string, path: string, sha = 'abc123') => ({
+    name: path.split('/').pop(),
+    path,
+    sha: 'blobsha',
+    url: `https://api.github.com/repositories/1/contents/${path}?ref=${sha}`,
+    html_url: `https://github.com/${fullName}/blob/${sha}/${path}`,
+    repository: { full_name: fullName, html_url: `https://github.com/${fullName}` }
+});
+
+const isSearch = (url: string) => url.startsWith('https://api.github.com/search/code?');
+const isContents = (url: string) => url.includes('/contents/');
+
+describe('HU-07: GitHubSearchClient.searchCandidates', () => {
+    it('calls /search/code with the encoded query, per_page and the GitHub headers', async () => {
+        const { requester, requests } = fakeRequester(
+            (url) => (isSearch(url) ? ok({ total_count: 0, items: [] }) : undefined)
+        );
+        const client = new GitHubSearchClient('tok-123', undefined, requester);
+
+        await client.searchCandidates('computeRolling checksum&x', 3);
+
+        assert.strictEqual(requests.length, 1);
+        assert.strictEqual(
+            requests[0].url,
+            'https://api.github.com/search/code?q=computeRolling%20checksum%26x&per_page=3'
+        );
+        assert.strictEqual(requests[0].headers.Accept, 'application/vnd.github+json');
+        assert.strictEqual(requests[0].headers.Authorization, 'Bearer tok-123');
+        assert.strictEqual(requests[0].headers['X-GitHub-Api-Version'], '2022-11-28');
+        assert.ok(requests[0].headers['User-Agent'], 'GitHub rejects API requests without a User-Agent');
+    });
+
+    it('uses 5 results by default', async () => {
+        const { requester, requests } = fakeRequester(
+            (url) => (isSearch(url) ? ok({ items: [] }) : undefined)
+        );
+        await new GitHubSearchClient('t', undefined, requester).searchCandidates('query');
+        assert.ok(requests[0].url.endsWith('&per_page=5'), requests[0].url);
+    });
+
+    it('reads the token from a provider on every call', async () => {
+        let current = 'first';
+        const { requester, requests } = fakeRequester(
+            (url) => (isSearch(url) ? ok({ items: [] }) : undefined)
+        );
+        const client = new GitHubSearchClient(async () => current, undefined, requester);
+
+        await client.searchCandidates('q');
+        current = 'second';
+        await client.searchCandidates('q');
+
+        assert.strictEqual(requests[0].headers.Authorization, 'Bearer first');
+        assert.strictEqual(requests[1].headers.Authorization, 'Bearer second');
+    });
+
+    it('fetches the raw content of every item at the commit given in item.url', async () => {
+        const { requester, requests } = fakeRequester(
+            (url) => (isSearch(url)
+                ? ok({ items: [searchItem('octo/gpl-lib', 'src/core util.c', 'deadbeef'), searchItem('acme/mit-lib', 'index.js', 'cafe')] })
+                : undefined),
+            (url) => (url.includes('/repos/octo/gpl-lib/contents/') ? ok('int gpl_code(void) { return 1; }') : undefined),
+            (url) => (url.includes('/repos/acme/mit-lib/contents/') ? ok('module.exports = 42;') : undefined)
+        );
+        const client = new GitHubSearchClient('tok', undefined, requester);
+
+        const candidates = await client.searchCandidates('gpl_code');
+
+        assert.deepStrictEqual(candidates, [
+            {
+                repository: 'octo/gpl-lib',
+                url: 'https://github.com/octo/gpl-lib/blob/deadbeef/src/core util.c',
+                path: 'src/core util.c',
+                content: 'int gpl_code(void) { return 1; }'
+            },
+            {
+                repository: 'acme/mit-lib',
+                url: 'https://github.com/acme/mit-lib/blob/cafe/index.js',
+                path: 'index.js',
+                content: 'module.exports = 42;'
+            }
+        ]);
+
+        const contentRequest = requests.find((r) => r.url.includes('/repos/octo/gpl-lib/contents/'));
+        assert.ok(contentRequest);
+        assert.strictEqual(
+            contentRequest.url,
+            'https://api.github.com/repos/octo/gpl-lib/contents/src/core%20util.c?ref=deadbeef'
+        );
+        assert.strictEqual(contentRequest.headers.Accept, 'application/vnd.github.raw');
+        assert.strictEqual(contentRequest.headers.Authorization, 'Bearer tok');
+    });
+
+    it('omits ref when item.url has none', async () => {
+        const item = { ...searchItem('octo/lib', 'a.js'), url: undefined };
+        const { requester, requests } = fakeRequester(
+            (url) => (isSearch(url) ? ok({ items: [item] }) : undefined),
+            (url) => (isContents(url) ? ok('code') : undefined)
+        );
+        await new GitHubSearchClient('t', undefined, requester).searchCandidates('q');
+        assert.strictEqual(requests[1].url, 'https://api.github.com/repos/octo/lib/contents/a.js');
+    });
+
+    it('skips items whose content cannot be fetched', async () => {
+        const { requester } = fakeRequester(
+            (url) => (isSearch(url) ? ok({ items: [searchItem('gone/repo', 'a.js'), searchItem('ok/repo', 'b.js')] }) : undefined),
+            (url) => (url.includes('/repos/gone/repo/') ? status(404) : undefined),
+            (url) => (url.includes('/repos/ok/repo/') ? ok('kept') : undefined)
+        );
+        const candidates = await new GitHubSearchClient('t', undefined, requester).searchCandidates('q');
+        assert.deepStrictEqual(candidates.map((c) => c.repository), ['ok/repo']);
+    });
+
+    it('returns [] only when GitHub really found nothing', async () => {
+        const { requester } = fakeRequester((url) => (isSearch(url) ? ok({ total_count: 0, items: [] }) : undefined));
+        assert.deepStrictEqual(await new GitHubSearchClient('t', undefined, requester).searchCandidates('q'), []);
+    });
+
+    for (const code of [403, 429]) {
+        it(`throws a RateLimitError carrying the headers on HTTP ${code} from the search`, async () => {
+            const headers = { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1700000000' };
+            const { requester } = fakeRequester((url) => (isSearch(url) ? status(code, headers) : undefined));
+            const client = new GitHubSearchClient('t', undefined, requester);
+
+            await assert.rejects(client.searchCandidates('q'), (error: unknown) => {
+                assert.ok(error instanceof RateLimitError, `got ${String(error)}`);
+                assert.strictEqual(error.status, code);
+                assert.deepStrictEqual(error.headers, headers);
+                return true;
+            });
+        });
+    }
+
+    it('throws a RateLimitError when a content download is rate limited (never a partial "no match")', async () => {
+        const { requester } = fakeRequester(
+            (url) => (isSearch(url) ? ok({ items: [searchItem('a/b', 'c.js')] }) : undefined),
+            (url) => (isContents(url) ? status(403, { 'x-ratelimit-remaining': '0' }) : undefined)
+        );
+        await assert.rejects(new GitHubSearchClient('t', undefined, requester).searchCandidates('q'), RateLimitError);
+    });
+
+    it('throws a NetworkError when GitHub cannot be reached', async () => {
+        const { requester } = fakeRequester(() => new Error('getaddrinfo ENOTFOUND api.github.com'));
+        await assert.rejects(new GitHubSearchClient('t', undefined, requester).searchCandidates('q'), NetworkError);
+    });
+
+    it('throws a NetworkError when a content download fails at network level', async () => {
+        const { requester } = fakeRequester(
+            (url) => (isSearch(url) ? ok({ items: [searchItem('a/b', 'c.js')] }) : undefined),
+            (url) => (isContents(url) ? new Error('socket hang up') : undefined)
+        );
+        await assert.rejects(new GitHubSearchClient('t', undefined, requester).searchCandidates('q'), NetworkError);
+    });
+
+    it('throws an AuthenticationError on HTTP 401 and when there is no token', async () => {
+        const { requester } = fakeRequester((url) => (isSearch(url) ? status(401) : undefined));
+        await assert.rejects(new GitHubSearchClient('t', undefined, requester).searchCandidates('q'), AuthenticationError);
+
+        const signedOut = fakeRequester();
+        await assert.rejects(
+            new GitHubSearchClient(async () => undefined, undefined, signedOut.requester).searchCandidates('q'),
+            AuthenticationError
+        );
+        assert.strictEqual(signedOut.requests.length, 0, 'no request may be sent without a token');
+    });
+
+    it('throws a GitHubApiError on other non-2xx answers and on a malformed body', async () => {
+        const failing = fakeRequester((url) => (isSearch(url) ? status(503) : undefined));
+        await assert.rejects(new GitHubSearchClient('t', undefined, failing.requester).searchCandidates('q'), GitHubApiError);
+
+        const garbage = fakeRequester((url) => (isSearch(url) ? ok('<html>not json</html>') : undefined));
+        await assert.rejects(new GitHubSearchClient('t', undefined, garbage.requester).searchCandidates('q'), GitHubApiError);
+    });
+});
+
+describe('HU-07 / HU-08: GitHubSearchClient.fetchRepositoryLicense', () => {
+    const isLicense = (url: string) => /\/repos\/[^/]+\/[^/]+\/license$/.test(url);
+
+    it('reads /repos/{full_name}/license and parses it with the LicenseDetector', async () => {
+        const { requester, requests } = fakeRequester(
+            (url) => (isLicense(url) ? ok({ license: { key: 'gpl-3.0', name: 'GNU General Public License v3.0', spdx_id: 'GPL-3.0' } }) : undefined)
+        );
+        const client = new GitHubSearchClient('tok', undefined, requester);
+
+        const license = await client.fetchRepositoryLicense('octo/gpl-lib');
+
+        assert.strictEqual(license.spdxId, 'GPL-3.0');
+        assert.strictEqual(requests[0].url, 'https://api.github.com/repos/octo/gpl-lib/license');
+        assert.strictEqual(requests[0].headers.Accept, 'application/vnd.github+json');
+        assert.strictEqual(requests[0].headers.Authorization, 'Bearer tok');
+        assert.strictEqual(requests[0].headers['X-GitHub-Api-Version'], '2022-11-28');
+    });
+
+    it('returns NO_LICENSE, shown as "No license", when the repository has no license (404)', async () => {
+        const { requester } = fakeRequester();
+        const license = await new GitHubSearchClient('t', undefined, requester).fetchRepositoryLicense('someone/unlicensed');
+        assert.deepStrictEqual(license, { spdxId: NO_LICENSE, name: NO_LICENSE_LABEL });
+    });
+
+    it('returns NO_LICENSE for an unrecognised license (NOASSERTION)', async () => {
+        const { requester } = fakeRequester(
+            (url) => (isLicense(url) ? ok({ license: { key: 'other', name: 'Other', spdx_id: 'NOASSERTION' } }) : undefined)
+        );
+        const license = await new GitHubSearchClient('t', undefined, requester).fetchRepositoryLicense('a/b');
+        assert.deepStrictEqual(license, { spdxId: NO_LICENSE, name: NO_LICENSE_LABEL });
+    });
+
+    it('caches the license per repository for the session', async () => {
+        const { requester, requests } = fakeRequester(
+            (url) => (isLicense(url) ? ok({ license: { spdx_id: 'MIT' } }) : undefined)
+        );
+        const client = new GitHubSearchClient('t', undefined, requester);
+
+        await client.fetchRepositoryLicense('acme/lib');
+        await client.fetchRepositoryLicense('acme/lib');
+        await client.fetchRepositoryLicense('ACME/Lib');
+        await client.fetchRepositoryLicense('acme/other');
+
+        assert.strictEqual(requests.length, 2);
+    });
+
+    it('does not cache failures and reports them as errors', async () => {
+        let fail = true;
+        const { requester, requests } = fakeRequester(
+            (url) => (isLicense(url) ? (fail ? status(429, { 'retry-after': '30' }) : ok({ license: { spdx_id: 'MIT' } })) : undefined)
+        );
+        const client = new GitHubSearchClient('t', undefined, requester);
+
+        await assert.rejects(client.fetchRepositoryLicense('acme/lib'), RateLimitError);
+        fail = false;
+        assert.strictEqual((await client.fetchRepositoryLicense('acme/lib')).spdxId, 'MIT');
+        assert.strictEqual(requests.length, 2);
+    });
+
+    it('throws a NetworkError when GitHub cannot be reached', async () => {
+        const { requester } = fakeRequester(() => new Error('ECONNREFUSED'));
+        await assert.rejects(new GitHubSearchClient('t', undefined, requester).fetchRepositoryLicense('a/b'), NetworkError);
     });
 });

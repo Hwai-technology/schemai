@@ -105,6 +105,14 @@ export class DiagnosticsManager implements AlertLookup {
       ?.find((alert) => samePosition(alert.range.start, range.start) && samePosition(alert.range.end, range.end));
   }
 
+  public getAlerts(_uri: vscode.Uri): AlertInput[] {
+    throw new Error('Not implemented');
+  }
+
+  public clearRange(_uri: vscode.Uri, _range: vscode.Range): void {
+    throw new Error('Not implemented');
+  }
+
   public clear(uri: vscode.Uri): void {
     this.collection.delete(uri);
     this.alertsByDocument.delete(uri.toString());

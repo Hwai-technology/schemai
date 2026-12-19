@@ -41,6 +41,10 @@ export class SimilarityCalculator {
         return this.calculate(this.tokenize(fragmentA), this.tokenize(fragmentB));
     }
 
+    public static containment(_fragment: string, _source: string): number {
+        throw new Error('Not implemented');
+    }
+
     public static buildOptimizedQuery(fragment: string): string {
         const tokens = Array.from(this.tokenize(fragment));
         const substantialTokens = tokens

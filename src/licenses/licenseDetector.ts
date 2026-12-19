@@ -13,6 +13,9 @@ export interface RepositoryLicenseMetadata {
   } | null;
 }
 
+/** Name shown in the UI when a source has no license (its spdxId stays NO_LICENSE, 'NONE'). */
+export const NO_LICENSE_LABEL = 'No license';
+
 export interface ParsedRepositoryLicense {
   licenseName: string;
   spdxId: string;

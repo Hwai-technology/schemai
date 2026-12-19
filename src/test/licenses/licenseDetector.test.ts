@@ -1,6 +1,6 @@
 import 'mocha';
 import * as assert from 'assert';
-import { LicenseDetector } from '../../licenses/licenseDetector';
+import { LicenseDetector, NO_LICENSE_LABEL } from '../../licenses/licenseDetector';
 
 describe('LicenseDetector', () => {
   it('detects an embedded GPL-3.0 license notice', () => {
@@ -66,7 +66,9 @@ describe('LicenseDetector', () => {
       license: null
     });
 
-    assert.strictEqual(result.licenseName, 'sin licencia');
+    assert.strictEqual(result.licenseName, NO_LICENSE_LABEL);
+    assert.strictEqual(result.licenseName, 'No license');
+    assert.strictEqual(result.spdxId, 'NONE');
     assert.strictEqual(result.requiresReview, true);
   });
 
