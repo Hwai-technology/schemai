@@ -67,6 +67,11 @@ export class AnalysisQueue {
     this.worker = worker;
   }
 
+  /** Compile-only stub (review B7). */
+  public setCachedResultHandler(_handler: (item: QueuedAnalysisItem, result: unknown) => unknown): void {
+    return;
+  }
+
   public getDebounceMs(): number {
     return this.debounceMs;
   }
