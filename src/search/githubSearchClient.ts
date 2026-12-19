@@ -1,8 +1,8 @@
-import { LicenseDetector, NO_LICENSE_LABEL } from '../licenses/licenseDetector';
+import { LicenseDetector, NO_LICENSE_LABEL, UNKNOWN_LICENSE_LABEL } from '../licenses/licenseDetector';
 import { AuthenticationError, GitHubApiError, NetworkError, RateLimitError } from '../network/errors';
 import type { HttpRequester, HttpResponse } from '../network/httpRequester';
 import { RateLimitHandler } from '../network/rateLimitHandler';
-import { LicenseInfo, NO_LICENSE, SourceMatch } from '../types';
+import { LicenseInfo, NO_LICENSE, SourceMatch, UNKNOWN_LICENSE } from '../types';
 import { buildSearchQuery } from './searchQuery';
 import type { SearchCandidateContent } from './similarity';
 
@@ -112,7 +112,8 @@ export class GitHubSearchClient {
 
     /**
      * License of a repository from `/repos/{full_name}/license`. A repository
-     * without a license (404) gets NO_LICENSE. Cached per repository for the
+     * without a license (404 or license null) gets NO_LICENSE; one whose
+     * license GitHub could not identify (NOASSERTION) gets UNKNOWN_LICENSE. Cached per repository for the
      * session; failures are not cached.
      */
     public fetchRepositoryLicense(fullName: string): Promise<LicenseInfo> {
@@ -141,8 +142,14 @@ export class GitHubSearchClient {
         }
         this.throwOnError(response);
 
-        const body = this.parseJson(response) as { license?: { name?: string; spdx_id?: string } | null };
-        const parsed = LicenseDetector.parseRepoMetadataLicense({ license: body.license ?? null });
+        const body = this.parseJson(response) as { license?: { name?: string; spdx_id?: string | null } | null };
+        if (body.license && (!body.license.spdx_id || body.license.spdx_id === 'NOASSERTION')) {
+            // The repository has a license, GitHub just could not tell which one.
+            return { spdxId: UNKNOWN_LICENSE, name: UNKNOWN_LICENSE_LABEL };
+        }
+        const parsed = LicenseDetector.parseRepoMetadataLicense({
+            license: body.license ? { name: body.license.name, spdx_id: body.license.spdx_id ?? undefined } : null
+        });
         return parsed.spdxId === NO_LICENSE
             ? { spdxId: NO_LICENSE, name: NO_LICENSE_LABEL }
             : { spdxId: parsed.spdxId, name: parsed.licenseName };

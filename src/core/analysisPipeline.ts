@@ -1,12 +1,12 @@
 import type { ProjectPolicy } from '../config/configManager';
 import { CompatibilityMatrix } from '../licenses/compatibilityMatrix';
-import { LicenseDetector, NO_LICENSE_LABEL } from '../licenses/licenseDetector';
+import { LicenseDetector, NO_LICENSE_LABEL, UNKNOWN_LICENSE_LABEL } from '../licenses/licenseDetector';
 import { RiskEngine } from '../licenses/riskEngine';
 import { AuthenticationError, GitHubApiError, NetworkError, RateLimitError } from '../network/errors';
 import type { RateLimitResponse, RateLimitResult } from '../network/rateLimitHandler';
 import { hasEnoughDistinctiveCode } from '../search/searchQuery';
 import { SearchCandidateContent, SimilarityCalculator } from '../search/similarity';
-import { LicenseInfo, NO_LICENSE, RiskSeverity, SourceMatch } from '../types';
+import { LicenseInfo, NO_LICENSE, RiskSeverity, SourceMatch, UNKNOWN_LICENSE } from '../types';
 
 export type AnalysisStatus = 'ok' | 'not-signed-in' | 'too-short' | 'rate-limited' | 'offline' | 'not-checked';
 
@@ -63,9 +63,9 @@ const normalise = (license: string): string => license.trim().toUpperCase();
 const countNonEmptyLines = (text: string): number =>
   text.split(/\r?\n/).filter((line) => line.trim().length > 0).length;
 
-/** How a license is shown to the user: its SPDX id, or "No license". */
+/** How a license is shown to the user: its SPDX id, "No license" or "Unknown". */
 export const displayLicense = (spdxId: string): string =>
-  spdxId === NO_LICENSE ? NO_LICENSE_LABEL : spdxId;
+  spdxId === NO_LICENSE ? NO_LICENSE_LABEL : spdxId === UNKNOWN_LICENSE ? UNKNOWN_LICENSE_LABEL : spdxId;
 
 /**
  * Severity of reusing code under `spdxId` in a project with `policy`.
@@ -74,6 +74,7 @@ export const displayLicense = (spdxId: string): string =>
  * allowed one (or the project's own) is low. A license the policy does not
  * mention is classified by the CompatibilityMatrix: one that needs a manual
  * review (no license, weak copyleft, unknown) is medium, anything else high.
+ * A license GitHub could not identify (UNKNOWN_LICENSE) is always medium.
  */
 export function assessLicense(spdxId: string, policy: ProjectPolicy, sourceRepo: string): { severity: RiskSeverity; reason: string } {
   const risk = RiskEngine.evaluateRisk(
@@ -94,6 +95,14 @@ export function assessLicense(spdxId: string, policy: ProjectPolicy, sourceRepo:
       : needsReview
         ? 'medium'
         : 'high';
+
+  if (spdxId === UNKNOWN_LICENSE) {
+    // There is a license, but nobody (not even GitHub) identified it: a person has to read it.
+    return {
+      severity: 'medium',
+      reason: `${sourceRepo} has a license GitHub could not identify; review it manually. ${risk.legalNotice}`
+    };
+  }
 
   const explanation = spdxId === NO_LICENSE && !restricted && risk.riskLevel !== 'low'
     ? `${sourceRepo} has no license: by default all rights are reserved, so reusing this code needs the author's permission.`
