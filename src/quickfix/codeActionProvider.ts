@@ -103,7 +103,11 @@ export class SchemAIQuickFixProvider implements vscode.CodeActionProvider {
       });
   }
 
-  /** Inserts the attribution comment above the flagged code; existing code is never replaced. */
+  /**
+   * Inserts the attribution comment above the flagged code; existing code is never replaced.
+   * The insert needs confirmation (HU-15 T2), so VS Code shows its Refactor Preview with the
+   * diff and applies it only when the user confirms.
+   */
   private createAttributionAction(
     document: vscode.TextDocument,
     diagnostic: vscode.Diagnostic,
@@ -114,7 +118,12 @@ export class SchemAIQuickFixProvider implements vscode.CodeActionProvider {
     edit.insert(
       document.uri,
       new this.vscodeApi.Position(diagnostic.range.start.line, 0),
-      attributionComment(alert, document.languageId)
+      attributionComment(alert, document.languageId),
+      {
+        needsConfirmation: true,
+        label: 'Add attribution comment',
+        description: `Source: ${alert.sourceRepo} (${alert.license})`
+      }
     );
     action.edit = edit;
     action.isPreferred = true;
