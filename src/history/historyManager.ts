@@ -112,6 +112,14 @@ export class HistoryManager {
     }
   }
 
+  /** Ids of the active alerts shown exactly at `range` of `uri` (the alert a quick fix acts on). */
+  public activeRecordIdsAt(uri: vscode.Uri, range: vscode.Range): string[] {
+    const same = (a: vscode.Position, b: vscode.Position) => a.line === b.line && a.character === b.character;
+    return [...this.activeAlerts]
+      .filter(([, alert]) => alert.uri.toString() === uri.toString() && same(alert.range.start, range.start) && same(alert.range.end, range.end))
+      .map(([id]) => id);
+  }
+
   /**
    * Undoes a false positive: the record is pending again and its diagnostic is shown again.
    * Returns `false` (and changes nothing) if the alert is not ignored.
