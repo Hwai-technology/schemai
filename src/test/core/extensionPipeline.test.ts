@@ -38,6 +38,9 @@ class Range {
   contains(position: Position): boolean {
     return position.line >= this.start.line && position.line <= this.end.line;
   }
+  get isEmpty(): boolean {
+    return this.start.line === this.end.line && this.start.character === this.end.character;
+  }
 }
 
 const state = {
@@ -47,7 +50,9 @@ const state = {
   shown: [] as Shown[],
   executed: [] as string[],
   diagnostics: new Map<string, Array<{ message: string; severity: number }>>(),
-  answer: undefined as string | undefined
+  answer: undefined as string | undefined,
+  /** Runs while the clipboard is read, i.e. after the command started (to simulate the user switching files). */
+  onClipboardRead: undefined as (() => void) | undefined
 };
 
 const commands = new Map<string, (...args: unknown[]) => unknown>();
@@ -114,7 +119,14 @@ const fakeVsCode: any = {
     getSession: async () => state.session,
     onDidChangeSessions: () => ({ dispose: () => undefined })
   },
-  env: { clipboard: { readText: async () => state.clipboard } },
+  env: {
+    clipboard: {
+      readText: async () => {
+        state.onClipboardRead?.();
+        return state.clipboard;
+      }
+    }
+  },
   Diagnostic: class {
     source?: string;
     constructor(public range: unknown, public message: string, public severity: number) {}
@@ -246,6 +258,8 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
     state.shown = [];
     state.executed = [];
     state.answer = undefined;
+    state.onClipboardRead = undefined;
+    fakeVsCode.window.activeTextEditor = undefined;
     state.diagnostics.clear();
   });
 
@@ -326,5 +340,26 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
     assert.ok(!state.shown.some((s) => /no public GitHub source/i.test(s.message)), JSON.stringify(state.shown));
     assert.ok(state.shown.some((s) => /could not check this fragment/i.test(s.message)), JSON.stringify(state.shown));
     assert.strictEqual(state.diagnostics.size, 0);
+  });
+
+  it('Check last pasted puts the alert in the document that was active when it was run (review #82 A6)', async () => {
+    const editorFor = (path: string) => ({
+      document: { uri: fakeVsCode.Uri.file(path), languageId: 'c', getText: () => '' },
+      selection: new Range(10, 0, 15, 0),
+      setDecorations: () => undefined
+    });
+    const original = editorFor('/work/original.c');
+    const other = editorFor('/work/other.c');
+    fakeVsCode.window.activeTextEditor = original;
+    // The user switches to another file while SchemAI is still working on the command.
+    state.onClipboardRead = () => {
+      fakeVsCode.window.activeTextEditor = other;
+    };
+
+    await runCheckLastPasted(GPL_CODE);
+    await waitFor(() => state.diagnostics.size > 0, 'the GPL alert');
+
+    assert.strictEqual((state.diagnostics.get('file:///work/original.c') ?? []).length, 1, JSON.stringify([...state.diagnostics.keys()]));
+    assert.strictEqual(state.diagnostics.get('file:///work/other.c'), undefined);
   });
 });
