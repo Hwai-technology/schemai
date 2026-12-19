@@ -1,10 +1,10 @@
 import * as assert from 'assert';
 import { GitHubSearchClient } from '../../search/githubSearchClient';
 import { mockGitHubSearchResults } from '../mocks/githubSearch.mock'; // Adjust path to where Yunus put githubSearch.mock.ts
-import { NO_LICENSE, SourceMatch } from '../../types';
+import { NO_LICENSE, SourceMatch, UNKNOWN_LICENSE } from '../../types';
 import { AuthenticationError, GitHubApiError, NetworkError, RateLimitError } from '../../network/errors';
 import type { HttpRequestOptions, HttpResponse } from '../../network/httpRequester';
-import { NO_LICENSE_LABEL } from '../../licenses/licenseDetector';
+import { NO_LICENSE_LABEL, UNKNOWN_LICENSE_LABEL } from '../../licenses/licenseDetector';
 
 describe('HU-07 T2: GitHubSearchClient Code Search & Mapping', () => {
     it('calls the /search/code endpoint with the Authorization header and returns SourceMatch[]', async () => {
@@ -291,10 +291,25 @@ describe('HU-07 / HU-08: GitHubSearchClient.fetchRepositoryLicense', () => {
         assert.deepStrictEqual(license, { spdxId: NO_LICENSE, name: NO_LICENSE_LABEL });
     });
 
-    it('returns NO_LICENSE for an unrecognised license (NOASSERTION)', async () => {
+    // Review #82 A5: a license GitHub could not identify is not "no license" (was NO_LICENSE).
+    it('returns UNKNOWN, shown as "Unknown", for a license GitHub could not identify (NOASSERTION)', async () => {
         const { requester } = fakeRequester(
             (url) => (isLicense(url) ? ok({ license: { key: 'other', name: 'Other', spdx_id: 'NOASSERTION' } }) : undefined)
         );
+        const license = await new GitHubSearchClient('t', undefined, requester).fetchRepositoryLicense('a/b');
+        assert.deepStrictEqual(license, { spdxId: UNKNOWN_LICENSE, name: UNKNOWN_LICENSE_LABEL });
+    });
+
+    it('returns UNKNOWN when the license is present but has no SPDX id', async () => {
+        const { requester } = fakeRequester(
+            (url) => (isLicense(url) ? ok({ license: { key: 'other', name: 'Other', spdx_id: null } }) : undefined)
+        );
+        const license = await new GitHubSearchClient('t', undefined, requester).fetchRepositoryLicense('a/b');
+        assert.deepStrictEqual(license, { spdxId: UNKNOWN_LICENSE, name: UNKNOWN_LICENSE_LABEL });
+    });
+
+    it('returns NO_LICENSE only when GitHub says there is none (license: null)', async () => {
+        const { requester } = fakeRequester((url) => (isLicense(url) ? ok({ license: null }) : undefined));
         const license = await new GitHubSearchClient('t', undefined, requester).fetchRepositoryLicense('a/b');
         assert.deepStrictEqual(license, { spdxId: NO_LICENSE, name: NO_LICENSE_LABEL });
     });

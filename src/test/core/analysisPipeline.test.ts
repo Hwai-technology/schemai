@@ -8,11 +8,11 @@ import {
 } from '../../core/analysisPipeline';
 import type { ProjectPolicy } from '../../config/configManager';
 import { DEFAULT_ALLOWED_LICENSES, DEFAULT_RESTRICTED_LICENSES } from '../../config/configManager';
-import { NO_LICENSE_LABEL } from '../../licenses/licenseDetector';
+import { NO_LICENSE_LABEL, UNKNOWN_LICENSE_LABEL } from '../../licenses/licenseDetector';
 import { AuthenticationError, GitHubApiError, NetworkError, RateLimitError } from '../../network/errors';
 import { RateLimitHandler } from '../../network/rateLimitHandler';
 import type { SearchCandidateContent } from '../../search/similarity';
-import { LicenseInfo, NO_LICENSE } from '../../types';
+import { LicenseInfo, NO_LICENSE, UNKNOWN_LICENSE } from '../../types';
 
 const LEGAL_NOTICE_FRAGMENT = 'does not replace legal advice';
 
@@ -468,5 +468,28 @@ describe('AnalysisPipeline: at least 8 distinctive identifiers before searching 
     const search = new FakeSearch([]);
     await setup(search).pipeline.analyze(FRAGMENT, 'typescript');
     assert.strictEqual(search.searchQueries.length, 1);
+  });
+});
+
+describe('AnalysisPipeline: a license GitHub could not identify is "Unknown", not "No license" (review #82 A5)', () => {
+  it('reports it as medium, shown as "Unknown", asking for a manual review', async () => {
+    const search = new FakeSearch(
+      [candidate('acme/custom-license', fileContaining(FRAGMENT))],
+      { 'acme/custom-license': { spdxId: UNKNOWN_LICENSE, name: UNKNOWN_LICENSE_LABEL } }
+    );
+
+    const [finding] = (await setup(search).pipeline.analyze(FRAGMENT, 'ts')).findings;
+
+    assert.strictEqual(finding.severity, 'medium');
+    assert.strictEqual(finding.license, 'Unknown');
+    assert.ok(finding.reason.includes('has a license GitHub could not identify; review it manually'), finding.reason);
+    assert.ok(!/all rights|no license/i.test(finding.reason), finding.reason);
+  });
+
+  it('keeps "No license (all rights reserved)" for a repository without a license', async () => {
+    const search = new FakeSearch([candidate('someone/unlicensed', fileContaining(FRAGMENT))]);
+    const [finding] = (await setup(search).pipeline.analyze(FRAGMENT, 'ts')).findings;
+    assert.strictEqual(finding.license, NO_LICENSE_LABEL);
+    assert.ok(/all rights are reserved/.test(finding.reason), finding.reason);
   });
 });
