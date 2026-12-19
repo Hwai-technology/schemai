@@ -13,7 +13,7 @@ import { AuthStatusBar } from './auth/authStatusBar';
 import { registerAuthCommands } from './auth/commands';
 import { ConfigManager } from './config/configManager';
 import { ConfigurationReader, SETTINGS_SECTION, SettingsManager } from './config/settings';
-import { detectWorkspaceLicense } from './config/workspaceLicense';
+import { offerWorkspaceLicense } from './config/workspaceLicense';
 import { AnalysisPipeline } from './core/analysisPipeline';
 import { presentAnalysisStatus } from './core/analysisStatusPresenter';
 import { HistoryManager } from './history/historyManager';
@@ -495,10 +495,22 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
     );
   }
 
-  // 6. Workspace License Detection
-  if (vs.workspace?.workspaceFolders && vs.workspace.workspaceFolders.length > 0) {
-    detectWorkspaceLicense().catch(() => {
-      // Non-blocking background detection
+  // 6. Workspace License (HU-01 T4): offer the LICENSE file of the workspace as the project license
+  if (vs.workspace?.workspaceFolders && vs.workspace.workspaceFolders.length > 0 && vs.workspace.fs) {
+    offerWorkspaceLicense(
+      {
+        workspaceFolders: vs.workspace.workspaceFolders,
+        fs: vs.workspace.fs,
+        joinPath: (root, name) => vs.Uri.joinPath(root as vscode.Uri, name)
+      },
+      {
+        window: vs.window,
+        configuration: vs.workspace.getConfiguration(SETTINGS_SECTION),
+        target: vs.ConfigurationTarget?.Workspace ?? 2
+      },
+      SettingsManager.getProjectLicense(schemaConfig())
+    ).catch(() => {
+      // Non-blocking: activation never fails because of the LICENSE file.
     });
   }
 }

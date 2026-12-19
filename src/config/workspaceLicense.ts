@@ -259,12 +259,26 @@ export async function proposeWorkspaceLicense(
   return { license, applied };
 }
 
+/**
+ * Activation entry point: detects the workspace license and proposes it only
+ * when it differs from the license already configured, so the user is not
+ * asked again on every start.
+ */
 export async function offerWorkspaceLicense(
-  _workspace: LicenseWorkspace,
-  _dependencies: LicenseProposalDependencies,
-  _currentLicense: string
+  workspace: LicenseWorkspace,
+  dependencies: LicenseProposalDependencies,
+  currentLicense: string
 ): Promise<WorkspaceLicenseProposal | undefined> {
-  return undefined;
+  const license = await detectWorkspaceLicense(workspace);
+  if (!license) {
+    return undefined;
+  }
+  if (license.toUpperCase() === currentLicense.trim().toUpperCase()) {
+    return { license, applied: false };
+  }
+
+  const applied = await proposeLicense(license, dependencies);
+  return { license, applied };
 }
 
 /**
