@@ -295,6 +295,7 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
   it('clears the previous alert of the same range when the new analysis finds nothing risky', async () => {
     await runCheckLastPasted(GPL_CODE);
     await waitFor(() => (state.diagnostics.get(UNKNOWN_DOCUMENT) ?? []).length === 1, 'the GPL alert');
+    await waitFor(() => state.shown.some((s) => s.message.includes('GPL-3.0')), 'the GPL warning');
     state.shown = [];
 
     await runCheckLastPasted(MIT_CODE);
