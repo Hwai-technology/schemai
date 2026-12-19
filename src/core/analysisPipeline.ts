@@ -10,7 +10,7 @@ import { LicenseInfo, NO_LICENSE, RiskSeverity, SourceMatch } from '../types';
 export type AnalysisStatus = 'ok' | 'not-signed-in' | 'too-short' | 'rate-limited' | 'offline' | 'not-checked';
 
 /** Why GitHub was not searched although the user could have been: see AnalysisOutcome.notCheckedReason. */
-export type NotCheckedReason = 'insufficient-code';
+export type NotCheckedReason = 'insufficient-code' | 'query-rejected';
 
 /** One source the fragment was found in; maps 1:1 to AlertInput minus uri/range. */
 export interface Finding {

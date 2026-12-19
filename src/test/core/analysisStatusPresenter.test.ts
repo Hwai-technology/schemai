@@ -3,6 +3,7 @@ import * as assert from 'assert';
 import type { AnalysisOutcome } from '../../core/analysisPipeline';
 import {
   INSUFFICIENT_CODE_MESSAGE,
+  QUERY_REJECTED_MESSAGE,
   LOGIN_COMMAND,
   OFFLINE_MESSAGE,
   presentAnalysisStatus,
@@ -179,5 +180,20 @@ describe('presentAnalysisStatus (HU-07: what the user sees when the code could n
       false
     );
     assert.deepStrictEqual(shown, []);
+  });
+
+  it('says GitHub rejected the query, for manual and automatic analyses (review #82 A3)', () => {
+    for (const isManual of [true, false]) {
+      const { deps, shown } = fakeDeps();
+      const proceed = presentAnalysisStatus(
+        outcome('not-checked', { notCheckedReason: 'query-rejected' }),
+        deps,
+        context({ isManual }).ctx
+      );
+      assert.strictEqual(proceed, false);
+      assert.strictEqual(QUERY_REJECTED_MESSAGE, 'SchemAI could not check this fragment: the search query was rejected by GitHub.');
+      assert.deepStrictEqual(shown, [{ kind: 'warning', message: QUERY_REJECTED_MESSAGE, items: [] }]);
+      assert.ok(!shown.some((s) => s.message === OFFLINE_MESSAGE));
+    }
   });
 });

@@ -399,3 +399,20 @@ describe('AnalysisPipeline: nothing to search is "not checked", never "no source
     assert.strictEqual(search.networkCalls, 0);
   });
 });
+
+describe('AnalysisPipeline: a query GitHub rejects is "not checked", not offline (review #82 A3)', () => {
+  it('maps HTTP 422 to not-checked / query-rejected', async () => {
+    const search = new FakeSearch();
+    search.searchError = new GitHubApiError(422, 'Validation Failed');
+
+    const outcome = await setup(search).pipeline.analyze(FRAGMENT, 'ts');
+
+    assert.deepStrictEqual(outcome, { status: 'not-checked', notCheckedReason: 'query-rejected', findings: [] });
+  });
+
+  it('keeps other GitHub errors as offline', async () => {
+    const search = new FakeSearch();
+    search.searchError = new GitHubApiError(503);
+    assert.strictEqual((await setup(search).pipeline.analyze(FRAGMENT, 'ts')).status, 'offline');
+  });
+});

@@ -2,6 +2,7 @@ import 'mocha';
 import * as assert from 'assert';
 import { SimilarityCalculator } from '../../search/similarity';
 import { GitHubSearchClient } from '../../search/githubSearchClient';
+import { MAX_QUERY_LENGTH } from '../../search/searchQuery';
 
 /**
  * Review of #82, point A1: the code search query is sent to GitHub, so it must
@@ -179,5 +180,30 @@ describe('Search query: secrets never reach GitHub (review #82 A1)', () => {
     assert.ok(sent.length > 0, 'a query must be sent');
     assert.ok(!sent.includes('hunter2'), sent);
     assert.ok(!sent.includes('databasePassword'), sent);
+  });
+});
+
+describe('Search query: at most 256 characters, whole identifiers only (review #82 A3)', () => {
+  it('never exceeds MAX_QUERY_LENGTH (256) and cuts whole identifiers, never inside one', () => {
+    const longNames = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot'].map(
+      (word) => `${word.toLowerCase()}${'VeryLongDescriptiveSegment'.repeat(4)}Handler`
+    );
+    const fragment = longNames.map((name) => `${name}(requestContext);`).join('\n');
+
+    const query = queryOf(fragment);
+
+    assert.strictEqual(MAX_QUERY_LENGTH, 256);
+    assert.ok(query.length > 0, 'a query is still built');
+    assert.ok(query.length <= MAX_QUERY_LENGTH, `query has ${query.length} characters`);
+    for (const token of query.split(' ')) {
+      assert.ok(longNames.includes(token) || token === 'requestContext', `"${token}" is not a whole identifier`);
+    }
+  });
+
+  it('skips an identifier longer than the limit instead of cutting it', () => {
+    const huge = `generated${'Segment'.repeat(50)}`;
+    const query = queryOf(`${huge}(firstArgument, secondArgument);`);
+    assert.ok(!query.includes('Segment'), query);
+    assert.ok(query.includes('secondArgument'), query);
   });
 });
