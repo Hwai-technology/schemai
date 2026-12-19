@@ -13,7 +13,8 @@ const GPL_CODE =
   'int compute_checksum(const char *buffer) { return buffer[0]; }';
 
 const wait = async (condition: () => boolean): Promise<void> => {
-  for (let i = 0; i < 200 && !condition(); i++) {
+  // At least one timer tick, so pending promises of the extension finish first.
+  for (let i = 0; i === 0 || (i < 200 && !condition()); i++) {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.ok(condition(), 'timed out waiting');
