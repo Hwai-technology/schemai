@@ -236,6 +236,14 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
       ? vs.workspace.getConfiguration(SETTINGS_SECTION)
       : { get: <T>(_key: string, defaultValue?: T) => defaultValue } as ConfigurationReader;
 
+  // HU-04 T3: settings apply without restarting. The pipeline reads them on every analysis;
+  // results cached under the old settings (threshold, policy, minimum size) are dropped.
+  if (typeof vs.workspace?.onDidChangeConfiguration === 'function') {
+    context.subscriptions.push(
+      SettingsManager.watch(vs.workspace, schemaConfig, () => queue.clearCache())
+    );
+  }
+
   const searchClient = new GitHubSearchClient(
     () => authManager.getAccessToken(),
     undefined,
