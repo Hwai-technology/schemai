@@ -8,6 +8,7 @@ import { PROJECT_LICENSE_SETTING } from '../../config/settings';
 import {
   APPLY_DETECTED_LICENSE_ACTION,
   DISMISS_DETECTED_LICENSE_ACTION,
+  DISMISSED_LICENSE_PROPOSAL_KEY,
   LICENSE_FILE_CANDIDATES,
   WorkspaceLicenseDetector,
   detectLicenseFromText,
@@ -301,5 +302,56 @@ describe('detectLicenseFromText with the full official SPDX texts (review #83 B1
     assert.deepStrictEqual(result, { license: 'GPL-3.0', applied: false });
     assert.deepStrictEqual(messages, []);
     assert.deepStrictEqual(updates, []);
+  });
+});
+
+describe('offerWorkspaceLicense remembers "Not now" per workspace (review #83 B3)', () => {
+  const GPL_TEXT = 'GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\nCopyright (C) 2007 Free Software Foundation';
+
+  /** Stands in for context.workspaceState (a vscode.Memento). */
+  const fakeMemory = () => {
+    const values = new Map<string, unknown>();
+    return {
+      values,
+      get: <T>(key: string): T | undefined => values.get(key) as T | undefined,
+      update: async (key: string, value: unknown): Promise<void> => {
+        values.set(key, value);
+      }
+    };
+  };
+
+  it('3 activations after "Not now" ask only once', async () => {
+    const memory = fakeMemory();
+    const { dependencies, messages, updates } = fakeDependencies(DISMISS_DETECTED_LICENSE_ACTION);
+
+    for (let activation = 0; activation < 3; activation++) {
+      await offerWorkspaceLicense(fakeWorkspace({ LICENSE: GPL_TEXT }), dependencies, 'MIT', memory);
+    }
+
+    assert.strictEqual(messages.length, 1);
+    assert.deepStrictEqual(updates, []);
+    assert.strictEqual(memory.values.get(DISMISSED_LICENSE_PROPOSAL_KEY), 'GPL-3.0');
+  });
+
+  it('asks again when the workspace LICENSE proposes another license', async () => {
+    const memory = fakeMemory();
+    const { dependencies, messages } = fakeDependencies(DISMISS_DETECTED_LICENSE_ACTION);
+
+    await offerWorkspaceLicense(fakeWorkspace({ LICENSE: GPL_TEXT }), dependencies, 'MIT', memory);
+    await offerWorkspaceLicense(fakeWorkspace({ LICENSE: MIT_TEXT }), dependencies, 'Apache-2.0', memory);
+
+    assert.strictEqual(messages.length, 2);
+    assert.strictEqual(memory.values.get(DISMISSED_LICENSE_PROPOSAL_KEY), 'MIT');
+  });
+
+  it('asks again next time when the notification was closed without an answer', async () => {
+    const memory = fakeMemory();
+    const { dependencies, messages } = fakeDependencies(undefined);
+
+    await offerWorkspaceLicense(fakeWorkspace({ LICENSE: GPL_TEXT }), dependencies, 'MIT', memory);
+    await offerWorkspaceLicense(fakeWorkspace({ LICENSE: GPL_TEXT }), dependencies, 'MIT', memory);
+
+    assert.strictEqual(messages.length, 2);
+    assert.strictEqual(memory.values.get(DISMISSED_LICENSE_PROPOSAL_KEY), undefined);
   });
 });

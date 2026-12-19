@@ -414,4 +414,40 @@ describe('extension: Phase 3 wiring', () => {
       assert.ok(state.shown.some((s) => /no ignored alerts/i.test(s.message)), JSON.stringify(state.shown));
     });
   });
+
+  describe('HU-01 T4: "Not now" is remembered for the workspace (review #83 B3)', () => {
+    it('asks once in 3 activations when the user answers "Not now"', async () => {
+      state.answers = ['Not now'];
+      const activateAgain = () =>
+        extension.activate(
+          {
+            subscriptions: [],
+            extensionUri: uri('/ext'),
+            secrets: {
+              get: async () => undefined,
+              store: async () => undefined,
+              delete: async () => undefined,
+              onDidChange: () => ({ dispose: () => undefined })
+            },
+            workspaceState: {
+              get: (key: string, fallback?: unknown) => workspaceState.get(key) ?? fallback,
+              update: async (key: string, value: unknown) => {
+                workspaceState.set(key, value);
+              },
+              keys: () => [...workspaceState.keys()]
+            }
+          } as unknown as vscode.ExtensionContext,
+          fakeVsCode
+        );
+      const questions = () => state.shown.filter((m) => m.items.includes('Use this license')).length;
+
+      for (let activation = 0; activation < 3; activation++) {
+        activateAgain();
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      }
+
+      assert.strictEqual(questions(), 1, JSON.stringify(state.shown));
+      assert.deepStrictEqual(state.updates, [], 'the project license is not changed');
+    });
+  });
 });

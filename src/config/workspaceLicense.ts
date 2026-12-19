@@ -292,6 +292,13 @@ export async function proposeWorkspaceLicense(
   return { license, applied };
 }
 
+/** Compile-only stubs (review B3). */
+export const DISMISSED_LICENSE_PROPOSAL_KEY = 'schemaAI.dismissedLicenseProposal';
+export interface ProposalMemory {
+  get<T>(key: string): T | undefined;
+  update(key: string, value: unknown): Thenable<void>;
+}
+
 /**
  * Activation entry point: detects the workspace license and proposes it only
  * when it differs from the license already configured, so the user is not
@@ -300,7 +307,8 @@ export async function proposeWorkspaceLicense(
 export async function offerWorkspaceLicense(
   workspace: LicenseWorkspace,
   dependencies: LicenseProposalDependencies,
-  currentLicense: string
+  currentLicense: string,
+  _memory?: ProposalMemory
 ): Promise<WorkspaceLicenseProposal | undefined> {
   const license = await detectWorkspaceLicense(workspace);
   if (!license) {
