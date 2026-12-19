@@ -57,6 +57,8 @@ const state = {
   quickPicks: [] as unknown[][],
   progress: [] as { title?: string; cancellable?: boolean }[],
   cancelled: false,
+  /** Text of the selection; the 2-line GPL header when unset. */
+  selectionText: undefined as string | undefined,
   diagnostics: new Map<string, unknown[]>(),
   configurationListeners: [] as Array<(event: { affectsConfiguration(section: string): boolean }) => void>
 };
@@ -73,7 +75,7 @@ const editor = {
   document: {
     uri: EDITED_DOCUMENT,
     languageId: 'c',
-    getText: () => TWO_LINE_GPL_SELECTION
+    getText: () => state.selectionText ?? TWO_LINE_GPL_SELECTION
   },
   selection: new Range(3, 0, 4, 30),
   setDecorations: () => undefined
@@ -274,6 +276,7 @@ describe('extension: Phase 3 wiring', () => {
     state.quickPicks = [];
     state.progress = [];
     state.cancelled = false;
+    state.selectionText = undefined;
     state.diagnostics.clear();
   });
 
@@ -329,6 +332,23 @@ describe('extension: Phase 3 wiring', () => {
       await waitFor(() => diagnosticsOfEditedDocument().length === 1, 'the alert of a 2-line selection');
 
       assert.ok(!state.shown.some((s) => /too short/i.test(s.message)));
+    });
+
+    it('shows only the NOT checked message, never "Analysis complete", when the code was not checked (review #83 B2)', async () => {
+      // Signed out (getSession returns nothing) and no license header: GitHub would be needed.
+      state.selectionText = 'export function computeRollingChecksum(payloadBuffer, windowSize) {\n  return payloadBuffer.length ^ windowSize;\n}';
+
+      await run('schemaAI.analyzeSelection');
+      await waitFor(() => state.shown.length > 0, 'the not-checked message');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      assert.ok(state.shown.some((s) => /NOT checked/.test(s.message)), JSON.stringify(state.shown));
+      assert.ok(!state.shown.some((s) => /Analysis complete/.test(s.message)), JSON.stringify(state.shown));
+    });
+
+    it('shows "Analysis complete" after a selection that was checked', async () => {
+      await run('schemaAI.analyzeSelection');
+      await waitFor(() => state.shown.some((s) => /Analysis complete/.test(s.message)), 'the summary');
     });
 
     it('reports nothing when the user cancels before the analysis runs', async () => {
