@@ -10,6 +10,7 @@ import {
   WorkspaceLicenseDetector,
   detectLicenseFromText,
   detectWorkspaceLicense,
+  offerWorkspaceLicense,
   proposeLicense,
   proposeWorkspaceLicense
 } from '../../config/workspaceLicense';
@@ -218,5 +219,44 @@ describe('workspace license proposal (HU-01 T4)', () => {
 
     assert.deepStrictEqual(updates, []);
     assert.ok(dependencies);
+  });
+});
+
+describe('offering the workspace license on activation (HU-01 T4 wiring)', () => {
+  const GPL_TEXT = 'GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\nCopyright (C) 2007 Free Software Foundation';
+
+  it('proposes the detected license when it differs from the configured one, and saves it on accept', async () => {
+    const { dependencies, updates, messages } = fakeDependencies(APPLY_DETECTED_LICENSE_ACTION);
+
+    const result = await offerWorkspaceLicense(fakeWorkspace({ LICENSE: GPL_TEXT }), dependencies, 'MIT');
+
+    assert.deepStrictEqual(result, { license: 'GPL-3.0', applied: true });
+    assert.strictEqual(messages.length, 1);
+    assert.deepStrictEqual(updates, [{ key: PROJECT_LICENSE_SETTING, value: 'GPL-3.0', target: WORKSPACE_TARGET }]);
+  });
+
+  it('does not ask again when the configured license already matches the LICENSE file', async () => {
+    const { dependencies, updates, messages } = fakeDependencies(APPLY_DETECTED_LICENSE_ACTION);
+
+    const result = await offerWorkspaceLicense(fakeWorkspace({ LICENSE: MIT_TEXT }), dependencies, ' mit ');
+
+    assert.deepStrictEqual(result, { license: 'MIT', applied: false });
+    assert.deepStrictEqual(messages, []);
+    assert.deepStrictEqual(updates, []);
+  });
+
+  it('keeps the setting when the user dismisses the proposal', async () => {
+    const { dependencies, updates } = fakeDependencies(DISMISS_DETECTED_LICENSE_ACTION);
+
+    const result = await offerWorkspaceLicense(fakeWorkspace({ LICENSE: GPL_TEXT }), dependencies, 'MIT');
+
+    assert.deepStrictEqual(result, { license: 'GPL-3.0', applied: false });
+    assert.deepStrictEqual(updates, []);
+  });
+
+  it('does nothing without a recognisable LICENSE file', async () => {
+    const { dependencies, messages } = fakeDependencies(APPLY_DETECTED_LICENSE_ACTION);
+    assert.strictEqual(await offerWorkspaceLicense(fakeWorkspace({}), dependencies, 'MIT'), undefined);
+    assert.deepStrictEqual(messages, []);
   });
 });

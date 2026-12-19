@@ -259,6 +259,14 @@ export async function proposeWorkspaceLicense(
   return { license, applied };
 }
 
+export async function offerWorkspaceLicense(
+  _workspace: LicenseWorkspace,
+  _dependencies: LicenseProposalDependencies,
+  _currentLicense: string
+): Promise<WorkspaceLicenseProposal | undefined> {
+  return undefined;
+}
+
 /**
  * Loads the real VS Code workspace. Kept lazy so unit tests can run without
  * the extension host.

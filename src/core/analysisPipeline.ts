@@ -55,6 +55,11 @@ export interface AnalysisPipelineDeps {
   readonly now?: () => Date;
 }
 
+export interface AnalyzeOptions {
+  /** Analyse fragments of any size (manual analyses); empty text is still skipped. */
+  readonly ignoreMinLines?: boolean;
+}
+
 /** At most this many matched repositories get their license fetched per analysis. */
 export const MAX_LICENSED_MATCHES = 3;
 
@@ -139,7 +144,7 @@ const bestPerRepository = (matches: readonly SourceMatch[]): SourceMatch[] => {
 export class AnalysisPipeline {
   public constructor(private readonly deps: AnalysisPipelineDeps) {}
 
-  public async analyze(text: string, _languageId: string): Promise<AnalysisOutcome> {
+  public async analyze(text: string, _languageId: string, _options: AnalyzeOptions = {}): Promise<AnalysisOutcome> {
     if (countNonEmptyLines(text) < this.deps.getMinLines()) {
       return { status: 'too-short', findings: [] };
     }

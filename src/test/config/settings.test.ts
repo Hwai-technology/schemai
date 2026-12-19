@@ -394,3 +394,10 @@ describe('SettingsManager (HU-04 T2)', () => {
     );
   });
 });
+
+describe('SettingsManager: fewer automatic searches on small pastes (rate limit, Phase 3)', () => {
+  it('analyses pasted fragments of at least 5 lines by default', () => {
+    assert.strictEqual(DEFAULT_MIN_FRAGMENT_LINES, 5);
+    assert.strictEqual(SettingsManager.getMinFragmentLines(fakeConfiguration({})), 5);
+  });
+});
