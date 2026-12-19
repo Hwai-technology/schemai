@@ -1,4 +1,5 @@
 import { SourceMatch } from '../types';
+import { buildSearchQuery } from './searchQuery';
 
 export interface SearchCandidateContent {
     readonly repository: string;
@@ -95,14 +96,12 @@ export class SimilarityCalculator {
             .replace(/\/\/.*$/gm, '');
     }
 
+    /**
+     * The GitHub code search query: the longest identifiers of the fragment,
+     * never a string, comment or secret (see searchQuery.ts).
+     */
     public static buildOptimizedQuery(fragment: string): string {
-        const tokens = Array.from(this.tokenize(fragment));
-        const substantialTokens = tokens
-            .filter(token => token.length >= 6)
-            .sort((a, b) => b.length - a.length)
-            .slice(0, 5);
-
-        return substantialTokens.join(' ');
+        return buildSearchQuery(fragment);
     }
 
     public static sortBySimilarity(matches: readonly SourceMatch[]): SourceMatch[] {

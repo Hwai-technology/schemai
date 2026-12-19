@@ -2,7 +2,7 @@ import { LicenseDetector, NO_LICENSE_LABEL } from '../licenses/licenseDetector';
 import { AuthenticationError, GitHubApiError, NetworkError, RateLimitError } from '../network/errors';
 import type { HttpRequester, HttpResponse } from '../network/httpRequester';
 import { LicenseInfo, NO_LICENSE, SourceMatch } from '../types';
-import { QueryBuilder } from './queryBuilder';
+import { buildSearchQuery } from './searchQuery';
 import type { SearchCandidateContent } from './similarity';
 
 export type HttpFetcher = (
@@ -55,7 +55,8 @@ export class GitHubSearchClient {
     }
 
     public async searchCode(codeSnippet: string): Promise<SourceMatch[]> {
-        const query = QueryBuilder.buildRepresentativeQuery(codeSnippet);
+        // Same secret-free query as the search pipeline: no strings, comments or credentials.
+        const query = buildSearchQuery(codeSnippet);
         if (!query || !this.fetcher) {
             return [];
         }
