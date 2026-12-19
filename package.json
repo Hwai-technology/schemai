@@ -44,9 +44,9 @@
         },
         "schemaAI.minFragmentLines": {
           "type": "integer",
-          "default": 3,
+          "default": 5,
           "minimum": 1,
-          "description": "Minimum number of lines a pasted fragment must have to be analyzed."
+          "description": "Minimum number of non-empty lines a pasted fragment must have to be searched on GitHub automatically. Analyze Selection and Analyze File work on any size."
         },
         "schemaAI.allowedLicenses": {
           "type": "array",
