@@ -335,6 +335,8 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
       return DO_NOT_CACHE;
     }
 
+    // Resolved before the search, so switching files meanwhile cannot move the alert.
+    const { uri, range } = locate(item);
     const outcome = await pipeline.analyze(item.text, item.languageId || 'plaintext');
     const proceed = presentAnalysisStatus(
       outcome,
@@ -349,7 +351,6 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
       return DO_NOT_CACHE;
     }
 
-    const { uri, range } = locate(item);
     if (!uri || !range) {
       return outcome;
     }
@@ -445,22 +446,29 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
   if (vs.commands?.registerCommand) {
     context.subscriptions.push(
       vs.commands.registerCommand('schemaAI.checkLastPasted', async () => {
+        // Where the alert goes is decided now, before any await: the user may switch files meanwhile.
+        const editor = vs.window.activeTextEditor;
+        const selection = editor?.selection && !editor.selection.isEmpty ? editor.selection : undefined;
+
         const text = await vs.env.clipboard.readText();
         if (!text || text.trim().length === 0) {
           void vs.window.showInformationMessage('SchemAI: Clipboard is empty.');
           return;
         }
         const fingerprint = CodeAnalyzer.generateFingerprint(text);
-        queue.enqueue(
-          {
-            id: `clipboard-${Date.now()}`,
-            text,
-            fingerprint,
-            fingerprintHash: fingerprint,
-            isManual: true
-          },
-          true
-        );
+        const item: QueuedAnalysisItem = {
+          id: `clipboard-${Date.now()}`,
+          text,
+          fingerprint,
+          fingerprintHash: fingerprint,
+          isManual: true
+        };
+        if (editor) {
+          const lineCount = Math.max(1, text.split('\n').length);
+          item.documentUri = editor.document.uri;
+          item.range = selection ?? (vs.Range ? new vs.Range(0, 0, Math.min(lineCount, 5), 0) : undefined);
+        }
+        queue.enqueue(item, true);
       })
     );
   }
