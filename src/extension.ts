@@ -14,7 +14,7 @@ import { registerAuthCommands } from './auth/commands';
 import { ConfigManager } from './config/configManager';
 import { ConfigurationReader, SETTINGS_SECTION, SettingsManager } from './config/settings';
 import { offerWorkspaceLicense } from './config/workspaceLicense';
-import { AnalysisPipeline } from './core/analysisPipeline';
+import { AnalysisOutcome, AnalysisPipeline } from './core/analysisPipeline';
 import { presentAnalysisStatus } from './core/analysisStatusPresenter';
 import { HistoryManager } from './history/historyManager';
 import { HistoryStorage, HISTORY_STORAGE_KEY } from './history/historyStorage';
@@ -402,10 +402,22 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
       return DO_NOT_CACHE;
     }
 
-    if (!uri || !range) {
-      return outcome;
+    if (uri && range) {
+      await reportFindings(item, outcome, uri, range);
     }
+    return outcome;
+  };
 
+  /**
+   * Shows the findings of an analysis at `range` of `uri`: Problems, underline,
+   * hover, audit history and one notification for the most severe alert.
+   */
+  const reportFindings = async (
+    item: QueuedAnalysisItem,
+    outcome: AnalysisOutcome,
+    uri: vscode.Uri,
+    range: vscode.Range
+  ): Promise<void> => {
     // A new analysis of this range replaces its previous alerts; other ranges keep theirs.
     diagnosticsManager.clearRange(uri, range);
     historyManager.releaseRange(uri, range);
@@ -424,7 +436,7 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
           `SchemAI: Code analyzed — no public GitHub source found with at least ${threshold}% similarity.`
         );
       }
-      return outcome;
+      return;
     }
 
     const records = [];
@@ -449,10 +461,18 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
         `SchemAI: Code analyzed — ${topAlert.license} (${topAlert.sourceRepo}) is compatible with the project license (${projectLicense}).`
       );
     }
-    return outcome;
   };
 
   queue.setWorker((item) => analyzeAndReportItem(item));
+  // The same code pasted elsewhere reuses the cached result (no new GitHub search),
+  // but its alerts belong to the new document and range.
+  queue.setCachedResultHandler(async (item, cached) => {
+    const outcome = cached as AnalysisOutcome | undefined;
+    const { uri, range } = locate(item);
+    if (outcome?.status === 'ok' && uri && range) {
+      await reportFindings(item, outcome, uri, range);
+    }
+  });
 
   const pasteHandler = createPasteAnalysisHandler(queue, (text) => CodeAnalyzer.generateFingerprint(text));
 
