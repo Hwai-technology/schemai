@@ -13,6 +13,11 @@ export interface RepositoryLicenseMetadata {
   } | null;
 }
 
+/** Name shown in the UI when a source has no license (its spdxId stays NO_LICENSE, 'NONE'). */
+export const NO_LICENSE_LABEL = 'No license';
+/** How UNKNOWN_LICENSE is shown to the user. */
+export const UNKNOWN_LICENSE_LABEL = 'Unknown';
+
 export interface ParsedRepositoryLicense {
   licenseName: string;
   spdxId: string;
@@ -154,7 +159,7 @@ export class LicenseDetector {
 
     if (!spdxId || spdxId === 'NOASSERTION') {
       return {
-        licenseName: metadata ? 'NONE' : 'sin licencia',
+        licenseName: metadata ? 'NONE' : NO_LICENSE_LABEL,
         spdxId: 'NONE',
         requiresReview: true
       };

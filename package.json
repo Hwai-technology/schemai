@@ -48,6 +48,34 @@
           "minimum": 1,
           "description": "Minimum number of lines a pasted fragment must have to be analyzed."
         },
+        "schemaAI.allowedLicenses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "MIT",
+            "Apache-2.0",
+            "BSD-2-Clause",
+            "BSD-3-Clause",
+            "ISC"
+          ],
+          "description": "SPDX identifiers of source licenses the project may reuse code from (reported as low risk)."
+        },
+        "schemaAI.restrictedLicenses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "GPL-3.0",
+            "AGPL-3.0",
+            "GPL-2.0",
+            "AGPL-1.0",
+            "SSPL"
+          ],
+          "description": "SPDX identifiers of source licenses the project forbids (always reported as high risk)."
+        },
         "schemaAI.githubToken": {
           "type": "string",
           "default": "",

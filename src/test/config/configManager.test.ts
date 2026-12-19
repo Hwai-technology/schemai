@@ -1,5 +1,7 @@
 import 'mocha';
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as path from 'path';
 import type * as vscode from 'vscode';
 import {
   ALLOWED_LICENSES_SETTING,
@@ -185,5 +187,36 @@ describe('ConfigManager persistence (HU-01 T5)', () => {
       allowedLicenses: ['ISC'],
       restrictedLicenses: ['SSPL']
     });
+  });
+});
+
+describe('ConfigManager: policy settings declared in package.json (HU-01 T3)', () => {
+  interface ArraySetting {
+    type?: string;
+    items?: { type?: string };
+    default?: unknown;
+  }
+
+  const contributedSetting = (key: string): ArraySetting | undefined => {
+    const packageJson = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, '../../../package.json'), 'utf8')
+    ) as { contributes?: { configuration?: { properties?: Record<string, ArraySetting> } } };
+    return packageJson.contributes?.configuration?.properties?.[`schemaAI.${key}`];
+  };
+
+  it('declares schemaAI.allowedLicenses as a string array defaulting to DEFAULT_ALLOWED_LICENSES', () => {
+    const setting = contributedSetting(ALLOWED_LICENSES_SETTING);
+    assert.ok(setting, 'schemaAI.allowedLicenses must be contributed in package.json');
+    assert.strictEqual(setting.type, 'array');
+    assert.strictEqual(setting.items?.type, 'string');
+    assert.deepStrictEqual(setting.default, [...DEFAULT_ALLOWED_LICENSES]);
+  });
+
+  it('declares schemaAI.restrictedLicenses as a string array defaulting to DEFAULT_RESTRICTED_LICENSES', () => {
+    const setting = contributedSetting(RESTRICTED_LICENSES_SETTING);
+    assert.ok(setting, 'schemaAI.restrictedLicenses must be contributed in package.json');
+    assert.strictEqual(setting.type, 'array');
+    assert.strictEqual(setting.items?.type, 'string');
+    assert.deepStrictEqual(setting.default, [...DEFAULT_RESTRICTED_LICENSES]);
   });
 });

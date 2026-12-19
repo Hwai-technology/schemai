@@ -68,6 +68,9 @@ export interface SpdxLicense {
 /** License id used when no license could be detected for the source. */
 export const NO_LICENSE = 'NONE' as const;
 
+/** A license exists but GitHub could not identify it (spdx_id NOASSERTION or missing). */
+export const UNKNOWN_LICENSE = 'UNKNOWN' as const;
+
 /** Pasted code to analyse; maps 1:1 from DetectedPasteEvent (documentUri -> uri). */
 export interface CodeFragment {
     readonly text: string;

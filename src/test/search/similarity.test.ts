@@ -128,3 +128,77 @@ describe('HU-07 T3: Similarity Calculation, Query Optimisation & Sorting', () =>
         assert.ok(results[1].similarity > results[2].similarity);
     });
 });
+
+describe('HU-07: similarity of a pasted fragment against a whole source file (containment)', () => {
+    const copiedFragment = [
+        'export function computeRollingChecksum(payloadBuffer: Uint8Array, windowSize: number): number {',
+        '    let accumulator = 0;',
+        '    for (let index = 0; index < payloadBuffer.length; index++) {',
+        '        accumulator = (accumulator * 31 + payloadBuffer[index]) % 65535;',
+        '    }',
+        '    return accumulator ^ windowSize;',
+        '}'
+    ].join('\n');
+
+    // A realistic source file: the fragment sits in the middle of a lot of other code.
+    const largeSourceFile = [
+        '// Copyright (C) 2019 Example Project',
+        ...Array.from({ length: 40 }, (_, i) => `export const configurationEntry${i} = registerConfigurationValue('entry${i}', ${i});`),
+        copiedFragment,
+        ...Array.from({ length: 40 }, (_, i) => `export function unrelatedHelper${i}(input${i}: string): string { return input${i}.trim(); }`)
+    ].join('\n');
+
+    it('gives 1.0 to a fragment copied verbatim from a much larger file', () => {
+        assert.strictEqual(SimilarityCalculator.containment(copiedFragment, largeSourceFile), 1);
+    });
+
+    it('ignores whitespace and comment changes in the copied fragment', () => {
+        const reformatted = `// pasted helper\n${copiedFragment.replace(/\n\s+/g, '\n')}`;
+        assert.strictEqual(SimilarityCalculator.containment(reformatted, largeSourceFile), 1);
+    });
+
+    it('gives about half to a fragment of which only half was copied', () => {
+        const half = copiedFragment.split('\n').slice(0, 4).join('\n') + '\n' + [
+            '    const telemetrySnapshot = collectTelemetrySnapshot(windowSize);',
+            '    publishTelemetrySnapshot(telemetrySnapshot, destinationChannel);',
+            '    return finaliseTelemetryReport(telemetrySnapshot);'
+        ].join('\n');
+        const score = SimilarityCalculator.containment(half, largeSourceFile);
+        assert.ok(score > 0.3 && score < 0.7, `expected about 0.5, got ${score}`);
+    });
+
+    it('does not match a file that merely contains the same words in another order', () => {
+        const generic = 'const result = items.filter(item => item.length > 0);\nreturn result.map(item => item.trim());';
+        const scattered = [
+            'function trim(value) { return value; }',
+            'const length = 0;',
+            'export const items = [];',
+            'let result;',
+            'function map(item) { return item; }',
+            'export function filter(item) { return item; }'
+        ].join('\n');
+        const score = SimilarityCalculator.containment(generic, scattered);
+        assert.ok(score < 0.5, `scattered words must not look like a copy, got ${score}`);
+    });
+
+    it('gives 0 to unrelated code and to an empty fragment', () => {
+        assert.strictEqual(SimilarityCalculator.containment('export class DatabaseConnectionPool { private readonly activeSockets = new Map(); }', largeSourceFile), 0);
+        assert.strictEqual(SimilarityCalculator.containment('', largeSourceFile), 0);
+    });
+
+    it('searchAndSortBySimilarity scores each candidate file by containment of the fragment', async () => {
+        const results = await SimilarityCalculator.searchAndSortBySimilarity(copiedFragment, async () => [
+            { repository: 'gnu/checksums', url: 'https://github.com/gnu/checksums/blob/main/rolling.ts', path: 'rolling.ts', content: largeSourceFile },
+            { repository: 'other/thing', url: 'https://github.com/other/thing/blob/main/a.ts', path: 'a.ts', content: 'export const nothingToSeeHere = true;' }
+        ]);
+
+        assert.strictEqual(results[0].repository, 'gnu/checksums');
+        assert.strictEqual(results[0].similarity, 1, 'a verbatim copy inside a large file must reach the 0.8 default threshold');
+        assert.strictEqual(results[1].similarity, 0);
+    });
+
+    it('keeps calculateSimilarity as the symmetric Jaccard index', () => {
+        const jaccard = SimilarityCalculator.calculateSimilarity(copiedFragment, largeSourceFile);
+        assert.ok(jaccard < 0.2, `Jaccard of a small fragment vs a large file stays low (${jaccard})`);
+    });
+});
