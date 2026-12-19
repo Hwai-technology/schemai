@@ -45,7 +45,7 @@ export const DEFAULT_SIMILARITY_THRESHOLD = 0.8;
 /**
  * Fragments shorter than this are too generic to be worth searching for.
  */
-export const DEFAULT_MIN_FRAGMENT_LINES = 3;
+export const DEFAULT_MIN_FRAGMENT_LINES = 5;
 
 /**
  * Minimal configuration surface required by {@link SettingsManager}.
