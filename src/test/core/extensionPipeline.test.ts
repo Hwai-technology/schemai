@@ -52,7 +52,9 @@ const state = {
   diagnostics: new Map<string, Array<{ message: string; severity: number }>>(),
   answer: undefined as string | undefined,
   /** Runs while the clipboard is read, i.e. after the command started (to simulate the user switching files). */
-  onClipboardRead: undefined as (() => void) | undefined
+  onClipboardRead: undefined as (() => void) | undefined,
+  /** When set, vscode.authentication.getSession rejects with it. */
+  sessionError: undefined as Error | undefined
 };
 
 const commands = new Map<string, (...args: unknown[]) => unknown>();
@@ -116,7 +118,12 @@ const fakeVsCode: any = {
     })
   },
   authentication: {
-    getSession: async () => state.session,
+    getSession: async () => {
+      if (state.sessionError) {
+        throw state.sessionError;
+      }
+      return state.session;
+    },
     onDidChangeSessions: () => ({ dispose: () => undefined })
   },
   env: {
@@ -259,6 +266,7 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
     state.executed = [];
     state.answer = undefined;
     state.onClipboardRead = undefined;
+    state.sessionError = undefined;
     fakeVsCode.window.activeTextEditor = undefined;
     state.diagnostics.clear();
   });
@@ -361,5 +369,17 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
 
     assert.strictEqual((state.diagnostics.get('file:///work/original.c') ?? []).length, 1, JSON.stringify([...state.diagnostics.keys()]));
     assert.strictEqual(state.diagnostics.get('file:///work/other.c'), undefined);
+  });
+
+  it('tells the user to sign in when the GitHub session cannot be read (review #82 A7)', async () => {
+    state.sessionError = new Error('The GitHub authentication provider is not available');
+
+    await runCheckLastPasted(PLAIN_CODE);
+    await waitFor(() => state.shown.length > 0, 'a message');
+
+    assert.strictEqual(state.shown[0].kind, 'warning');
+    assert.ok(state.shown[0].message.includes('NOT checked'), state.shown[0].message);
+    assert.deepStrictEqual(state.shown[0].items, ['Sign in']);
+    assert.strictEqual(state.diagnostics.size, 0);
   });
 });

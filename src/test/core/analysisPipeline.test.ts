@@ -493,3 +493,17 @@ describe('AnalysisPipeline: a license GitHub could not identify is "Unknown", no
     assert.ok(/all rights are reserved/.test(finding.reason), finding.reason);
   });
 });
+
+describe('AnalysisPipeline: a failing session lookup is "not signed in" (review #82 A7)', () => {
+  it('returns not-signed-in when getToken() rejects (e.g. vscode.authentication.getSession fails)', async () => {
+    const { pipeline, deps, search } = setup(new FakeSearch([candidate('gnu/checksum', FRAGMENT)]));
+    deps.getToken = async () => {
+      throw new Error('The GitHub authentication provider is not available');
+    };
+
+    const outcome = await pipeline.analyze(FRAGMENT, 'typescript');
+
+    assert.deepStrictEqual(outcome, { status: 'not-signed-in', findings: [] });
+    assert.strictEqual(search.networkCalls, 0);
+  });
+});
