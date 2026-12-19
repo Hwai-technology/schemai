@@ -7,7 +7,10 @@ import type { RateLimitResponse, RateLimitResult } from '../network/rateLimitHan
 import { SearchCandidateContent, SimilarityCalculator } from '../search/similarity';
 import { LicenseInfo, NO_LICENSE, RiskSeverity, SourceMatch } from '../types';
 
-export type AnalysisStatus = 'ok' | 'not-signed-in' | 'too-short' | 'rate-limited' | 'offline';
+export type AnalysisStatus = 'ok' | 'not-signed-in' | 'too-short' | 'rate-limited' | 'offline' | 'not-checked';
+
+/** Why GitHub was not searched although the user could have been: see AnalysisOutcome.notCheckedReason. */
+export type NotCheckedReason = 'insufficient-code';
 
 /** One source the fragment was found in; maps 1:1 to AlertInput minus uri/range. */
 export interface Finding {
@@ -25,6 +28,8 @@ export interface AnalysisOutcome {
   readonly findings: Finding[];
   /** When GitHub accepts requests again; only for 'rate-limited', when known. */
   readonly retryAt?: Date;
+  /** Only for 'not-checked'. */
+  readonly notCheckedReason?: NotCheckedReason;
 }
 
 /** The part of GitHubSearchClient the pipeline uses. */

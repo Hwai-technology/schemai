@@ -2,6 +2,7 @@ import 'mocha';
 import * as assert from 'assert';
 import type { AnalysisOutcome } from '../../core/analysisPipeline';
 import {
+  INSUFFICIENT_CODE_MESSAGE,
   LOGIN_COMMAND,
   OFFLINE_MESSAGE,
   presentAnalysisStatus,
@@ -155,5 +156,28 @@ describe('presentAnalysisStatus (HU-07: what the user sees when the code could n
     // Returns synchronously even though the notification is still open.
     assert.strictEqual(presentAnalysisStatus(outcome('offline'), deps, context().ctx), false);
     assert.strictEqual(presentAnalysisStatus(outcome('not-signed-in'), deps, context().ctx), false);
+  });
+
+  it('says the code could not be checked when there was not enough distinctive code (review #82 A2)', () => {
+    const { deps, shown } = fakeDeps();
+
+    const proceed = presentAnalysisStatus(
+      outcome('not-checked', { notCheckedReason: 'insufficient-code' }),
+      deps,
+      context({ isManual: true }).ctx
+    );
+
+    assert.strictEqual(proceed, false, 'never reported as a result');
+    assert.strictEqual(INSUFFICIENT_CODE_MESSAGE, 'SchemAI could not check this fragment: not enough distinctive code to search.');
+    assert.deepStrictEqual(shown, [{ kind: 'warning', message: INSUFFICIENT_CODE_MESSAGE, items: [] }]);
+  });
+
+  it('skips an automatic paste without enough distinctive code silently, like a short one', () => {
+    const { deps, shown } = fakeDeps();
+    assert.strictEqual(
+      presentAnalysisStatus(outcome('not-checked', { notCheckedReason: 'insufficient-code' }), deps, context({ isManual: false }).ctx),
+      false
+    );
+    assert.deepStrictEqual(shown, []);
   });
 });

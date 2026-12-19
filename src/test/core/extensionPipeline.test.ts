@@ -315,4 +315,16 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
     assert.ok(state.shown[0].message.includes('10'), state.shown[0].message);
     assert.strictEqual(state.diagnostics.size, 0);
   });
+
+  it('says a manual check of code with nothing distinctive was NOT checked, never "no source found" (review #82 A2)', async () => {
+    state.session = { accessToken: 'test-session', account: { label: 'tester' } };
+    state.config = { minFragmentLines: 1 };
+
+    await runCheckLastPasted('a = 1\nb = 2\nc = a + b');
+    await waitFor(() => state.shown.length > 0, 'the result message');
+
+    assert.ok(!state.shown.some((s) => /no public GitHub source/i.test(s.message)), JSON.stringify(state.shown));
+    assert.ok(state.shown.some((s) => /could not check this fragment/i.test(s.message)), JSON.stringify(state.shown));
+    assert.strictEqual(state.diagnostics.size, 0);
+  });
 });

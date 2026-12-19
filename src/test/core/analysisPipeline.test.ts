@@ -378,3 +378,24 @@ describe('AnalysisPipeline (HU-07: search -> similarity -> repo license -> risk)
     });
   });
 });
+
+describe('AnalysisPipeline: nothing to search is "not checked", never "no source found" (review #82 A2)', () => {
+  it('returns not-checked (insufficient-code) without any request when no query can be built', async () => {
+    const { pipeline, search } = setup(new FakeSearch([candidate('gnu/checksum', 'a = 1')]));
+
+    const outcome = await pipeline.analyze('a = 1\nb = 2\nc = a + b', 'python');
+
+    assert.deepStrictEqual(outcome, { status: 'not-checked', notCheckedReason: 'insufficient-code', findings: [] });
+    assert.strictEqual(search.networkCalls, 0);
+  });
+
+  it('also when the only long words were secrets or strings', async () => {
+    const { pipeline, search } = setup(new FakeSearch([]), { minLines: 1 });
+
+    const outcome = await pipeline.analyze('const databasePassword = "Sup3rSecretValue99";', 'typescript');
+
+    assert.strictEqual(outcome.status, 'not-checked');
+    assert.strictEqual(outcome.notCheckedReason, 'insufficient-code');
+    assert.strictEqual(search.networkCalls, 0);
+  });
+});
