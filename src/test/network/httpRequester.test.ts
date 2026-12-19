@@ -2,7 +2,8 @@ import 'mocha';
 import * as assert from 'assert';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
-import { createNodeHttpRequester } from '../../network/httpRequester';
+import { InvalidRedirectError } from '../../network/errors';
+import { createNodeHttpRequester, redirectHeaders } from '../../network/httpRequester';
 
 /**
  * The production requester is exercised against a local HTTP server on
@@ -152,4 +153,55 @@ describe('createNodeHttpRequester (HU-07 pipeline)', () => {
       await server.close();
     }
   });
+});
+
+/** Fails instead of hanging when a request never settles (e.g. an exception thrown inside a callback). */
+const settlesWithin = <T>(promise: Promise<T>, ms = 1000): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`request did not settle within ${ms} ms`)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+
+describe('createNodeHttpRequester: redirects never leak the token and never crash (review #82 A9)', () => {
+  const headers = { Authorization: 'Bearer secret', Accept: 'application/vnd.github.raw' };
+
+  it('keeps the Authorization header only when scheme and host stay the same', () => {
+    const from = new URL('https://api.github.com/repos/a/b/contents/x');
+    assert.deepStrictEqual(redirectHeaders(from, new URL('https://api.github.com/repositories/1/contents/x'), headers), headers);
+  });
+
+  it('drops it on a redirect from https to http, even on the same host', () => {
+    const next = redirectHeaders(new URL('https://api.github.com/a'), new URL('http://api.github.com/a'), headers);
+    assert.deepStrictEqual(next, { Accept: 'application/vnd.github.raw' });
+  });
+
+  it('drops it on a redirect to another host or port, and from http to https', () => {
+    assert.strictEqual(redirectHeaders(new URL('https://api.github.com/a'), new URL('https://evil.example/a'), headers).Authorization, undefined);
+    assert.strictEqual(redirectHeaders(new URL('http://127.0.0.1:80/a'), new URL('http://127.0.0.1:81/a'), headers).Authorization, undefined);
+    assert.strictEqual(redirectHeaders(new URL('http://127.0.0.1/a'), new URL('https://127.0.0.1/a'), headers).Authorization, undefined);
+  });
+
+  for (const location of ['http://[not-a-valid-host', 'ftp://127.0.0.1/file', 'file:///etc/passwd']) {
+    it(`rejects with an InvalidRedirectError for Location "${location}" instead of throwing`, async () => {
+      const server = await startServer((_req, res) => {
+        res.writeHead(302, { Location: location });
+        res.end();
+      });
+      try {
+        await assert.rejects(settlesWithin(createNodeHttpRequester()(`http://127.0.0.1:${server.port}/old`, { headers })), InvalidRedirectError);
+        assert.strictEqual(server.requests.length, 1, 'the invalid location is not followed');
+      } finally {
+        await server.close();
+      }
+    });
+  }
 });

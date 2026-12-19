@@ -41,3 +41,11 @@ export class GitHubApiError extends Error {
     this.name = 'GitHubApiError';
   }
 }
+
+/** A redirect whose Location cannot be followed (malformed URL or a scheme other than http/https). */
+export class InvalidRedirectError extends Error {
+  public constructor(public readonly location: string) {
+    super(`Invalid redirect location: ${location}`);
+    this.name = 'InvalidRedirectError';
+  }
+}

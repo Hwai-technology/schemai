@@ -39,6 +39,10 @@ const flattenHeaders = (headers: http.IncomingHttpHeaders): Record<string, strin
 const withoutAuthorization = (headers: Record<string, string>): Record<string, string> =>
   Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase() !== 'authorization'));
 
+/** Headers for a redirect (compile-only stub, review A9). */
+export const redirectHeaders = (from: URL, to: URL, headers: Record<string, string>): Record<string, string> =>
+  to.host === from.host ? headers : withoutAuthorization(headers);
+
 /**
  * Production requester built on Node's http/https modules (no extra
  * dependency, works in every VS Code version this extension supports).
