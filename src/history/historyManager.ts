@@ -125,7 +125,10 @@ export class HistoryManager {
     if (alert) {
       this.ignoredAlerts.delete(id);
       this.activeAlerts.set(id, alert);
-      this.alerts.report(alert);
+      // Same rule as redrawDocument: low findings stay in the history, never in Problems.
+      if (alert.severity !== 'low') {
+        this.alerts.report(alert);
+      }
     }
     this.notifyHistoryChanged();
     return true;
