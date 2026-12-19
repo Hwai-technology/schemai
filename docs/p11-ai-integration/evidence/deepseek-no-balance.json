@@ -1,0 +1,22 @@
+{
+  "date": "2026-12-19T12:04:15.486Z",
+  "note": "Real run with a valid key and an account without balance: all 24 calls returned HTTP 402.",
+  "statuses": [
+    402
+  ],
+  "calls": 24,
+  "integration": {
+    "valid": {
+      "isFallback": true,
+      "text": "La cuenta del servicio de IA no tiene saldo. Se muestra el resumen fijo de SchemAI (en inglés):\n\nGPL-3.0 is a strong copyleft license. Distribution of derivative work generally requires source code, license notices, and the same GPL-3.0 licensing terms, with additional protections for users and against certain patent restrictions."
+    },
+    "wrongKey": {
+      "failure": "auth",
+      "text": "El servicio de IA ha rechazado la clave API. Se muestra el resumen fijo de SchemAI (en inglés):\n\nGPL-3.0 is a strong copyleft license. Distribution of derivative work generally requires source code, license notices, and the same GPL-3.0 licensing terms, with additional protections for users and against certain patent restrictions."
+    },
+    "wrongModel": "balance 402",
+    "missingMessages": "bad-request 422",
+    "timeout": "timeout",
+    "unreachable": "timeout"
+  }
+}
