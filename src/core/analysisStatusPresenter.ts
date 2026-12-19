@@ -29,7 +29,8 @@ export interface StatusContext {
 export const SIGN_IN_ACTION = 'Sign in';
 export const RETRY_ACTION = 'Retry';
 export const LOGIN_COMMAND = 'schemaAI.login';
-export const INSUFFICIENT_CODE_MESSAGE = '';
+export const INSUFFICIENT_CODE_MESSAGE =
+  'SchemAI could not check this fragment: not enough distinctive code to search.';
 export const OFFLINE_MESSAGE = 'SchemAI: Could not reach GitHub, the code was NOT checked.';
 
 const defaultFormatTime = (date: Date): string =>
@@ -98,6 +99,10 @@ export function presentAnalysisStatus(
     }
 
     case 'not-checked':
+      // Like a too-short paste, an automatic paste without distinctive code is skipped silently.
+      if (context.isManual) {
+        void deps.window.showWarningMessage(INSUFFICIENT_CODE_MESSAGE);
+      }
       return false;
 
     case 'offline':

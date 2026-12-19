@@ -118,7 +118,8 @@ const bestPerRepository = (matches: readonly SourceMatch[]): SourceMatch[] => {
  * Analyses a code fragment:
  * 1. too short -> nothing to do;
  * 2. an embedded license header -> reported as is, without network calls;
- * 3. otherwise GitHub code search -> similarity of each candidate file ->
+ * 3. no query can be built from the code -> not checked;
+ * 4. otherwise GitHub code search -> similarity of each candidate file ->
  *    license of the best matching repositories -> risk for the user's policy.
  *
  * When GitHub cannot be asked (signed out, rate limited, offline) the status
@@ -155,8 +156,15 @@ export class AnalysisPipeline {
       return { status: 'not-signed-in', findings: [] };
     }
 
+    // Nothing that may be sent to GitHub (only strings, comments, secrets or short names):
+    // the code is not checked, which is never the same as "no source found".
+    const query = SimilarityCalculator.buildOptimizedQuery(text);
+    if (!query) {
+      return { status: 'not-checked', notCheckedReason: 'insufficient-code', findings: [] };
+    }
+
     try {
-      return { status: 'ok', findings: await this.searchFindings(text) };
+      return { status: 'ok', findings: await this.searchFindings(text, query) };
     } catch (error) {
       if (error instanceof RateLimitError) {
         return { status: 'rate-limited', findings: [], retryAt: await this.retryTime(error) };
@@ -171,9 +179,14 @@ export class AnalysisPipeline {
     }
   }
 
-  private async searchFindings(text: string): Promise<Finding[]> {
-    const matches = await SimilarityCalculator.searchAndSortBySimilarity(text, (query) =>
-      this.deps.search.searchCandidates(query)
+  private async searchFindings(text: string, query: string): Promise<Finding[]> {
+    const matches = SimilarityCalculator.sortBySimilarity(
+      (await this.deps.search.searchCandidates(query)).map((candidate) => ({
+        repository: candidate.repository,
+        url: candidate.url,
+        path: candidate.path,
+        similarity: SimilarityCalculator.containment(text, candidate.content)
+      }))
     );
     const threshold = this.deps.getThreshold();
     const best = bestPerRepository(matches.filter((match) => match.similarity >= threshold))
