@@ -1,7 +1,11 @@
 import type { ProjectPolicy } from '../config/configManager';
+import { CompatibilityMatrix } from '../licenses/compatibilityMatrix';
+import { LicenseDetector, NO_LICENSE_LABEL } from '../licenses/licenseDetector';
+import { RiskEngine } from '../licenses/riskEngine';
+import { AuthenticationError, GitHubApiError, NetworkError, RateLimitError } from '../network/errors';
 import type { RateLimitResponse, RateLimitResult } from '../network/rateLimitHandler';
-import type { SearchCandidateContent } from '../search/similarity';
-import type { LicenseInfo, RiskSeverity } from '../types';
+import { SearchCandidateContent, SimilarityCalculator } from '../search/similarity';
+import { LicenseInfo, NO_LICENSE, RiskSeverity, SourceMatch } from '../types';
 
 export type AnalysisStatus = 'ok' | 'not-signed-in' | 'too-short' | 'rate-limited' | 'offline';
 
@@ -48,11 +52,157 @@ export interface AnalysisPipelineDeps {
 /** At most this many matched repositories get their license fetched per analysis. */
 export const MAX_LICENSED_MATCHES = 3;
 
+const normalise = (license: string): string => license.trim().toUpperCase();
+
+const countNonEmptyLines = (text: string): number =>
+  text.split(/\r?\n/).filter((line) => line.trim().length > 0).length;
+
+/** How a license is shown to the user: its SPDX id, or "No license". */
+export const displayLicense = (spdxId: string): string =>
+  spdxId === NO_LICENSE ? NO_LICENSE_LABEL : spdxId;
+
+/**
+ * Severity of reusing code under `spdxId` in a project with `policy`.
+ *
+ * The user's policy decides first: a restricted license is always high and an
+ * allowed one (or the project's own) is low. A license the policy does not
+ * mention is classified by the CompatibilityMatrix: one that needs a manual
+ * review (no license, weak copyleft, unknown) is medium, anything else high.
+ */
+export function assessLicense(spdxId: string, policy: ProjectPolicy, sourceRepo: string): { severity: RiskSeverity; reason: string } {
+  const risk = RiskEngine.evaluateRisk(
+    { repository: sourceRepo, url: '', license: spdxId, similarity: 0 },
+    {
+      projectLicense: policy.projectLicense,
+      allowedLicenses: [...policy.allowedLicenses],
+      restrictedLicenses: [...policy.restrictedLicenses]
+    }
+  );
+  const restricted = policy.restrictedLicenses.some((license) => normalise(license) === normalise(spdxId));
+  const needsReview = CompatibilityMatrix.evaluate(spdxId, policy.projectLicense).riskLevel === 'manual-review';
+
+  const severity: RiskSeverity = restricted
+    ? 'high'
+    : risk.riskLevel === 'low'
+      ? 'low'
+      : needsReview
+        ? 'medium'
+        : 'high';
+
+  const explanation = spdxId === NO_LICENSE && !restricted && risk.riskLevel !== 'low'
+    ? `${sourceRepo} has no license: by default all rights are reserved, so reusing this code needs the author's permission.`
+    : risk.reason;
+
+  return { severity, reason: `${explanation} ${risk.legalNotice}` };
+}
+
+/** Keeps the best-scored match of each repository, preserving the order. */
+const bestPerRepository = (matches: readonly SourceMatch[]): SourceMatch[] => {
+  const seen = new Set<string>();
+  return matches.filter((match) => {
+    const key = match.repository.toLowerCase();
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+};
+
+/**
+ * Analyses a code fragment:
+ * 1. too short -> nothing to do;
+ * 2. an embedded license header -> reported as is, without network calls;
+ * 3. otherwise GitHub code search -> similarity of each candidate file ->
+ *    license of the best matching repositories -> risk for the user's policy.
+ *
+ * When GitHub cannot be asked (signed out, rate limited, offline) the status
+ * says so: it is never reported as "no matches". Settings and policy are read
+ * on every call, so changes apply without reloading the window.
+ */
 export class AnalysisPipeline {
   public constructor(private readonly deps: AnalysisPipelineDeps) {}
 
-  public async analyze(_text: string, _languageId: string): Promise<AnalysisOutcome> {
-    void this.deps;
-    throw new Error('Not implemented');
+  public async analyze(text: string, _languageId: string): Promise<AnalysisOutcome> {
+    if (countNonEmptyLines(text) < this.deps.getMinLines()) {
+      return { status: 'too-short', findings: [] };
+    }
+
+    const embedded = LicenseDetector.detectEmbeddedNotice(text);
+    if (embedded) {
+      const { severity, reason } = assessLicense(embedded.spdxId, this.deps.getPolicy(), embedded.repository);
+      return {
+        status: 'ok',
+        findings: [
+          {
+            severity,
+            license: displayLicense(embedded.spdxId),
+            sourceRepo: embedded.repository,
+            sourceUrl: embedded.url,
+            similarity: embedded.similarity / 100,
+            reason
+          }
+        ]
+      };
+    }
+
+    if (!(await this.deps.getToken())) {
+      return { status: 'not-signed-in', findings: [] };
+    }
+
+    try {
+      return { status: 'ok', findings: await this.searchFindings(text) };
+    } catch (error) {
+      if (error instanceof RateLimitError) {
+        return { status: 'rate-limited', findings: [], retryAt: await this.retryTime(error) };
+      }
+      if (error instanceof AuthenticationError) {
+        return { status: 'not-signed-in', findings: [] };
+      }
+      if (error instanceof NetworkError || error instanceof GitHubApiError) {
+        return { status: 'offline', findings: [] };
+      }
+      throw error;
+    }
+  }
+
+  private async searchFindings(text: string): Promise<Finding[]> {
+    const matches = await SimilarityCalculator.searchAndSortBySimilarity(text, (query) =>
+      this.deps.search.searchCandidates(query)
+    );
+    const threshold = this.deps.getThreshold();
+    const best = bestPerRepository(matches.filter((match) => match.similarity >= threshold))
+      .slice(0, MAX_LICENSED_MATCHES);
+
+    const licenses = await Promise.all(
+      best.map((match) => this.deps.search.fetchRepositoryLicense(match.repository))
+    );
+    const policy = this.deps.getPolicy();
+
+    return best.map((match, index) => {
+      const { severity, reason } = assessLicense(licenses[index].spdxId, policy, match.repository);
+      return {
+        severity,
+        license: displayLicense(licenses[index].spdxId),
+        sourceRepo: match.repository,
+        sourceUrl: match.url,
+        similarity: match.similarity,
+        reason
+      };
+    });
+  }
+
+  private async retryTime(error: RateLimitError): Promise<Date | undefined> {
+    const advice = await this.deps.rateLimit.handleRateLimit({ statusCode: error.status, headers: error.headers });
+    if (advice.resetTime) {
+      return advice.resetTime;
+    }
+    const retryAfter = error.headers['retry-after']?.trim();
+    const retryAfterSeconds = retryAfter ? Number(retryAfter) : NaN;
+    if (Number.isFinite(retryAfterSeconds) && retryAfterSeconds >= 0) {
+      const now = this.deps.now?.() ?? new Date();
+      return new Date(now.getTime() + retryAfterSeconds * 1000);
+    }
+    return undefined;
   }
 }

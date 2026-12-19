@@ -31,10 +31,73 @@ export const RETRY_ACTION = 'Retry';
 export const LOGIN_COMMAND = 'schemaAI.login';
 export const OFFLINE_MESSAGE = 'SchemAI: Could not reach GitHub, the code was NOT checked.';
 
+const defaultFormatTime = (date: Date): string =>
+  date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+
+/**
+ * Tells the user why an analysis produced no result when the code could not
+ * be checked, so it never looks like a clean result. Returns true only for an
+ * 'ok' outcome, whose findings the caller then reports.
+ *
+ * The user's answer is handled in the background: the analysis queue is never
+ * blocked while a notification stays open.
+ */
 export function presentAnalysisStatus(
-  _outcome: AnalysisOutcome,
-  _deps: StatusPresenterDeps,
-  _context: StatusContext
+  outcome: AnalysisOutcome,
+  deps: StatusPresenterDeps,
+  context: StatusContext
 ): boolean {
-  throw new Error('Not implemented');
+  const onChoice = (choice: Thenable<string | undefined>, action: string, run: () => void): void => {
+    void Promise.resolve(choice).then(
+      (picked) => {
+        if (picked === action) {
+          run();
+        }
+      },
+      () => undefined
+    );
+  };
+
+  switch (outcome.status) {
+    case 'ok':
+      return true;
+
+    case 'too-short':
+      if (context.isManual) {
+        void deps.window.showInformationMessage(
+          `SchemAI: the selection is too short to check (at least ${context.minLines} non-empty lines are needed, see schemaAI.minFragmentLines).`
+        );
+      }
+      return false;
+
+    case 'not-signed-in':
+      onChoice(
+        deps.window.showWarningMessage(
+          'SchemAI: sign in to GitHub to search for the origin of this code. The code was NOT checked.',
+          SIGN_IN_ACTION
+        ),
+        SIGN_IN_ACTION,
+        () => void deps.commands.executeCommand(LOGIN_COMMAND)
+      );
+      return false;
+
+    case 'rate-limited': {
+      const when = outcome.retryAt
+        ? `after ${(deps.formatTime ?? defaultFormatTime)(outcome.retryAt)}`
+        : 'in a few minutes';
+      onChoice(
+        deps.window.showWarningMessage(
+          `SchemAI: GitHub rate limit reached, the code was NOT checked. Try again ${when}.`,
+          RETRY_ACTION
+        ),
+        RETRY_ACTION,
+        () => context.retry()
+      );
+      return false;
+    }
+
+    case 'offline':
+      onChoice(deps.window.showWarningMessage(OFFLINE_MESSAGE, RETRY_ACTION), RETRY_ACTION, () => context.retry());
+      return false;
+  }
 }

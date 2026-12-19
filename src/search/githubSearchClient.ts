@@ -1,5 +1,7 @@
-import type { HttpRequester } from '../network/httpRequester';
-import { LicenseInfo, SourceMatch } from '../types';
+import { LicenseDetector, NO_LICENSE_LABEL } from '../licenses/licenseDetector';
+import { AuthenticationError, GitHubApiError, NetworkError, RateLimitError } from '../network/errors';
+import type { HttpRequester, HttpResponse } from '../network/httpRequester';
+import { LicenseInfo, NO_LICENSE, SourceMatch } from '../types';
 import { QueryBuilder } from './queryBuilder';
 import type { SearchCandidateContent } from './similarity';
 
@@ -11,7 +13,37 @@ export type HttpFetcher = (
 /** Returns the current GitHub token, or undefined when the user is signed out. */
 export type TokenProvider = () => Promise<string | undefined>;
 
+const GITHUB_API = 'https://api.github.com';
+const GITHUB_API_VERSION = '2022-11-28';
+/** GitHub rejects API requests that carry no User-Agent. */
+const USER_AGENT = 'SchemAI-VSCode-Extension';
+
+interface CodeSearchItem {
+    path?: string;
+    url?: string;
+    html_url?: string;
+    repository?: { full_name?: string };
+}
+
+/** Encodes every segment of a repository path, keeping the slashes. */
+const encodePath = (path: string): string => path.split('/').map(encodeURIComponent).join('/');
+
+/** The commit a code search item was indexed at, from the `ref` query of its API url. */
+const refOf = (itemUrl: string | undefined): string | undefined => {
+    if (!itemUrl) {
+        return undefined;
+    }
+    try {
+        return new URL(itemUrl).searchParams.get('ref') ?? undefined;
+    } catch {
+        return undefined;
+    }
+};
+
 export class GitHubSearchClient {
+    /** License per repository (lower-case full name), kept for the whole session. */
+    private readonly licenseCache = new Map<string, Promise<LicenseInfo>>();
+
     constructor(
         private readonly token: string | TokenProvider,
         private readonly fetcher?: HttpFetcher,
@@ -19,7 +51,7 @@ export class GitHubSearchClient {
     ) {}
 
     public static buildSearchUrl(query: string): string {
-        return `https://api.github.com/search/code?q=${encodeURIComponent(query)}`;
+        return `${GITHUB_API}/search/code?q=${encodeURIComponent(query)}`;
     }
 
     public async searchCode(codeSnippet: string): Promise<SourceMatch[]> {
@@ -32,7 +64,7 @@ export class GitHubSearchClient {
         const response = await this.fetcher(url, {
             headers: {
                 Accept: 'application/vnd.github+json',
-                Authorization: `Bearer ${this.token as string}`
+                Authorization: `Bearer ${await this.resolveToken()}`
             }
         });
 
@@ -45,12 +77,143 @@ export class GitHubSearchClient {
         }));
     }
 
-    public async searchCandidates(_query: string, _maxResults = 5): Promise<SearchCandidateContent[]> {
-        void this.requester;
-        throw new Error('Not implemented');
+    /**
+     * Searches GitHub code and downloads every matching file, so the caller can
+     * score its similarity with the pasted fragment. Items whose content cannot
+     * be downloaded (deleted, moved, too large...) are skipped; rate limits and
+     * network failures are thrown, never turned into "no matches".
+     */
+    public async searchCandidates(query: string, maxResults = 5): Promise<SearchCandidateContent[]> {
+        const token = await this.requireToken();
+        const searchUrl = `${GitHubSearchClient.buildSearchUrl(query)}&per_page=${maxResults}`;
+        const response = await this.get(searchUrl, token, 'application/vnd.github+json');
+        this.throwOnError(response);
+
+        const body = this.parseJson(response) as { items?: unknown };
+        const items = (Array.isArray(body.items) ? body.items : []) as CodeSearchItem[];
+
+        const candidates = await Promise.all(items.map((item) => this.downloadCandidate(item, token)));
+        return candidates.filter((candidate): candidate is SearchCandidateContent => candidate !== undefined);
     }
 
-    public async fetchRepositoryLicense(_fullName: string): Promise<LicenseInfo> {
-        throw new Error('Not implemented');
+    /**
+     * License of a repository from `/repos/{full_name}/license`. A repository
+     * without a license (404) gets NO_LICENSE. Cached per repository for the
+     * session; failures are not cached.
+     */
+    public fetchRepositoryLicense(fullName: string): Promise<LicenseInfo> {
+        const key = fullName.toLowerCase();
+        const cached = this.licenseCache.get(key);
+        if (cached) {
+            return cached;
+        }
+
+        const pending = this.requestRepositoryLicense(fullName);
+        this.licenseCache.set(key, pending);
+        pending.catch(() => this.licenseCache.delete(key));
+        return pending;
+    }
+
+    private async requestRepositoryLicense(fullName: string): Promise<LicenseInfo> {
+        const token = await this.requireToken();
+        const response = await this.get(
+            `${GITHUB_API}/repos/${encodePath(fullName)}/license`,
+            token,
+            'application/vnd.github+json'
+        );
+
+        if (response.status === 404) {
+            return { spdxId: NO_LICENSE, name: NO_LICENSE_LABEL };
+        }
+        this.throwOnError(response);
+
+        const body = this.parseJson(response) as { license?: { name?: string; spdx_id?: string } | null };
+        const parsed = LicenseDetector.parseRepoMetadataLicense({ license: body.license ?? null });
+        return parsed.spdxId === NO_LICENSE
+            ? { spdxId: NO_LICENSE, name: NO_LICENSE_LABEL }
+            : { spdxId: parsed.spdxId, name: parsed.licenseName };
+    }
+
+    private async downloadCandidate(item: CodeSearchItem, token: string): Promise<SearchCandidateContent | undefined> {
+        const repository = item.repository?.full_name;
+        const path = item.path;
+        if (!repository || !path) {
+            return undefined;
+        }
+
+        const ref = refOf(item.url);
+        const contentsUrl =
+            `${GITHUB_API}/repos/${encodePath(repository)}/contents/${encodePath(path)}` +
+            (ref ? `?ref=${encodeURIComponent(ref)}` : '');
+        const response = await this.get(contentsUrl, token, 'application/vnd.github.raw');
+
+        if (response.status === 401 || response.status === 403 || response.status === 429) {
+            this.throwOnError(response);
+        }
+        if (response.status < 200 || response.status >= 300) {
+            return undefined;
+        }
+
+        return {
+            repository,
+            url: item.html_url ?? `https://github.com/${repository}/blob/${ref ?? 'HEAD'}/${path}`,
+            path,
+            content: response.body
+        };
+    }
+
+    private async get(url: string, token: string, accept: string): Promise<HttpResponse> {
+        if (!this.requester) {
+            throw new Error('GitHubSearchClient: no HTTP requester configured.');
+        }
+        try {
+            return await this.requester(url, {
+                headers: {
+                    Accept: accept,
+                    Authorization: `Bearer ${token}`,
+                    'X-GitHub-Api-Version': GITHUB_API_VERSION,
+                    'User-Agent': USER_AGENT
+                }
+            });
+        } catch (error) {
+            throw new NetworkError('Could not reach GitHub.', error);
+        }
+    }
+
+    private throwOnError(response: HttpResponse): void {
+        if (response.status >= 200 && response.status < 300) {
+            return;
+        }
+        if (response.status === 401) {
+            throw new AuthenticationError();
+        }
+        if (response.status === 403 || response.status === 429) {
+            throw new RateLimitError(response.status, response.headers);
+        }
+        throw new GitHubApiError(response.status);
+    }
+
+    private parseJson(response: HttpResponse): Record<string, unknown> {
+        try {
+            const parsed: unknown = JSON.parse(response.body);
+            if (parsed && typeof parsed === 'object') {
+                return parsed as Record<string, unknown>;
+            }
+        } catch {
+            // falls through to the error below
+        }
+        throw new GitHubApiError(response.status, 'GitHub returned an unexpected response body.');
+    }
+
+    private async resolveToken(): Promise<string | undefined> {
+        return typeof this.token === 'function' ? this.token() : this.token;
+    }
+
+    private async requireToken(): Promise<string> {
+        const token = await this.resolveToken();
+        if (!token) {
+            throw new AuthenticationError('Not signed in to GitHub.');
+        }
+        return token;
     }
 }

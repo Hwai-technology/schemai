@@ -157,7 +157,7 @@ export class LicenseDetector {
 
     if (!spdxId || spdxId === 'NOASSERTION') {
       return {
-        licenseName: metadata ? 'NONE' : 'sin licencia',
+        licenseName: metadata ? 'NONE' : NO_LICENSE_LABEL,
         spdxId: 'NONE',
         requiresReview: true
       };

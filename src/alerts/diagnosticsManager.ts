@@ -54,6 +54,18 @@ const SEVERITY_BY_RISK: Record<RiskSeverity, number | undefined> = {
 const samePosition = (a: vscode.Position, b: vscode.Position): boolean =>
   a.line === b.line && a.character === b.character;
 
+const isBefore = (a: vscode.Position, b: vscode.Position): boolean =>
+  a.line < b.line || (a.line === b.line && a.character < b.character);
+
+/** True when the ranges share at least one character, or are the very same range. */
+const rangesOverlap = (a: vscode.Range, b: vscode.Range): boolean =>
+  (samePosition(a.start, b.start) && samePosition(a.end, b.end)) ||
+  (isBefore(a.start, b.end) && isBefore(b.start, a.end));
+
+const buildMessage = (alert: AlertInput): string =>
+  `[SchemAI] ${alert.severity.toUpperCase()}: ${alert.reason}` +
+  ` — License: ${alert.license} — Source: ${alert.sourceRepo}`;
+
 /**
  * Publishes license risk alerts to the Problems panel through a diagnostic collection.
  */
@@ -88,11 +100,8 @@ export class DiagnosticsManager implements AlertLookup {
       return;
     }
 
-    const message =
-      `[SchemAI] ${alert.severity.toUpperCase()}: ${alert.reason}` +
-      ` — License: ${alert.license} — Source: ${alert.sourceRepo}`;
     const existing = this.collection.get(alert.uri) ?? [];
-    this.collection.set(alert.uri, [...existing, this.build(alert.range, message, severity)]);
+    this.collection.set(alert.uri, [...existing, this.build(alert.range, buildMessage(alert), severity)]);
 
     const key = alert.uri.toString();
     this.alertsByDocument.set(key, [...(this.alertsByDocument.get(key) ?? []), alert]);
@@ -105,12 +114,27 @@ export class DiagnosticsManager implements AlertLookup {
       ?.find((alert) => samePosition(alert.range.start, range.start) && samePosition(alert.range.end, range.end));
   }
 
-  public getAlerts(_uri: vscode.Uri): AlertInput[] {
-    throw new Error('Not implemented');
+  /** Alerts currently reported for a document, in the order they were reported. */
+  public getAlerts(uri: vscode.Uri): AlertInput[] {
+    return [...(this.alertsByDocument.get(uri.toString()) ?? [])];
   }
 
-  public clearRange(_uri: vscode.Uri, _range: vscode.Range): void {
-    throw new Error('Not implemented');
+  /**
+   * Removes the alerts that overlap `range` (e.g. the code that was just
+   * analysed again) and keeps every other alert of the document.
+   */
+  public clearRange(uri: vscode.Uri, range: vscode.Range): void {
+    const remaining = this.getAlerts(uri).filter((alert) => !rangesOverlap(alert.range, range));
+    if (remaining.length === 0) {
+      this.clear(uri);
+      return;
+    }
+
+    this.alertsByDocument.set(uri.toString(), remaining);
+    this.collection.set(
+      uri,
+      remaining.map((alert) => this.build(alert.range, buildMessage(alert), SEVERITY_BY_RISK[alert.severity] as number))
+    );
   }
 
   public clear(uri: vscode.Uri): void {

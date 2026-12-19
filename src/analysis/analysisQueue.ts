@@ -127,7 +127,9 @@ export class AnalysisQueue {
         let result: unknown;
         if (this.worker) {
           result = await this.worker(item);
-          this.cacheResult(key, result ?? true);
+          if (result !== DO_NOT_CACHE) {
+            this.cacheResult(key, result ?? true);
+          }
         } else {
           result = true;
           this.cacheResult(key, true);
