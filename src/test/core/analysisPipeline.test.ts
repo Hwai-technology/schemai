@@ -416,3 +416,57 @@ describe('AnalysisPipeline: a query GitHub rejects is "not checked", not offline
     assert.strictEqual((await setup(search).pipeline.analyze(FRAGMENT, 'ts')).status, 'offline');
   });
 });
+
+describe('AnalysisPipeline: at least 8 distinctive identifiers before searching (review #82 A8)', () => {
+  const searchable = (fragment: string) => candidate('gnu/everything', fileContaining(fragment));
+
+  it("Yusuf's React/ReactDOM/App imports: not checked, no request and no alert", async () => {
+    const imports = ["import React from 'react';", "import ReactDOM from 'react-dom';", "import App from './App';"].join('\n');
+    const search = new FakeSearch([searchable(imports)], { 'gnu/everything': { spdxId: 'GPL-3.0', name: 'GPL-3.0' } });
+
+    const outcome = await setup(search).pipeline.analyze(imports, 'javascript');
+
+    assert.deepStrictEqual(outcome, { status: 'not-checked', notCheckedReason: 'insufficient-code', findings: [] });
+    assert.strictEqual(search.networkCalls, 0);
+  });
+
+  it('does not count require, re-export, using or package lines', async () => {
+    const boilerplate = [
+      "const express = require('express');",
+      "const bodyParser = require('body-parser');",
+      "export { createServer, configureRoutes } from './server';",
+      "export * from './middleware';",
+      'export default applicationFactory;',
+      'from collections import OrderedDict, defaultdict',
+      'using System.Collections.Generic;',
+      'package com.example.inventory;'
+    ].join('\n');
+    const search = new FakeSearch([searchable(boilerplate)]);
+
+    const outcome = await setup(search).pipeline.analyze(boilerplate, 'javascript');
+
+    assert.strictEqual(outcome.status, 'not-checked');
+    assert.strictEqual(search.networkCalls, 0);
+  });
+
+  it('needs 8 distinct identifiers, language keywords excluded: 7 are not enough, 8 are', async () => {
+    // function/const/let/return are keywords; seven distinct identifiers:
+    // combine, total, alpha, bravo, charlie, foxtrot, result.
+    const seven = 'function combine() { const total = alpha + bravo + charlie + foxtrot; let result = total; return result; }';
+    const eight = seven.replace('+ foxtrot', '+ foxtrot + golfing');
+
+    const few = setup(new FakeSearch([]), { minLines: 1 });
+    assert.strictEqual((await few.pipeline.analyze(seven, 'javascript')).status, 'not-checked');
+    assert.strictEqual(few.search.networkCalls, 0);
+
+    const enough = setup(new FakeSearch([]), { minLines: 1 });
+    assert.strictEqual((await enough.pipeline.analyze(eight, 'javascript')).status, 'ok');
+    assert.strictEqual(enough.search.searchQueries.length, 1);
+  });
+
+  it('counts the identifiers of an exported function (only re-exports are boilerplate)', async () => {
+    const search = new FakeSearch([]);
+    await setup(search).pipeline.analyze(FRAGMENT, 'typescript');
+    assert.strictEqual(search.searchQueries.length, 1);
+  });
+});
