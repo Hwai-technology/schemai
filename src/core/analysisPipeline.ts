@@ -131,7 +131,7 @@ const bestPerRepository = (matches: readonly SourceMatch[]): SourceMatch[] => {
 
 /**
  * Analyses a code fragment:
- * 1. too short -> nothing to do;
+ * 1. too short -> nothing to do (manual analyses only skip empty text);
  * 2. an embedded license header -> reported as is, without network calls;
  * 3. fewer than 8 distinctive identifiers, or no query can be built -> not checked;
  * 4. otherwise GitHub code search -> similarity of each candidate file ->
@@ -144,8 +144,9 @@ const bestPerRepository = (matches: readonly SourceMatch[]): SourceMatch[] => {
 export class AnalysisPipeline {
   public constructor(private readonly deps: AnalysisPipelineDeps) {}
 
-  public async analyze(text: string, _languageId: string, _options: AnalyzeOptions = {}): Promise<AnalysisOutcome> {
-    if (countNonEmptyLines(text) < this.deps.getMinLines()) {
+  public async analyze(text: string, _languageId: string, options: AnalyzeOptions = {}): Promise<AnalysisOutcome> {
+    const minLines = options.ignoreMinLines ? 1 : this.deps.getMinLines();
+    if (countNonEmptyLines(text) < minLines) {
       return { status: 'too-short', findings: [] };
     }
 

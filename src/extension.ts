@@ -6,6 +6,7 @@ import { register as registerRiskCardPanel } from './alerts/riskCardPanel';
 import { registerAnalysisCommands } from './analysis/commands';
 import { AnalysisQueue, createPasteAnalysisHandler, DO_NOT_CACHE, QueuedAnalysisItem } from './analysis/analysisQueue';
 import { CodeAnalyzer } from './analysis/codeAnalyzer';
+import { CancellationTokenLike, ManualAnalysisRunner, WindowWithProgress } from './analysis/manualAnalysis';
 import { PasteMonitor } from './analysis/pasteMonitor';
 import { AuthManager } from './auth/authManager';
 import { AuthStatusBar } from './auth/authStatusBar';
@@ -330,21 +331,30 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
    * Returns DO_NOT_CACHE when the code was not really checked (signed out,
    * offline, rate limited, too short) so the same code is analysed again later.
    */
-  const analyzeAndReportItem = async (item: QueuedAnalysisItem): Promise<unknown> => {
+  const analyzeAndReportItem = async (
+    item: QueuedAnalysisItem,
+    options: { ignoreMinLines?: boolean; token?: CancellationTokenLike; retry?: () => void } = {}
+  ): Promise<unknown> => {
     if (!item.text || item.text.trim().length === 0) {
       return DO_NOT_CACHE;
     }
 
     // Resolved before the search, so switching files meanwhile cannot move the alert.
     const { uri, range } = locate(item);
-    const outcome = await pipeline.analyze(item.text, item.languageId || 'plaintext');
+    const outcome = await pipeline.analyze(item.text, item.languageId || 'plaintext', {
+      ignoreMinLines: options.ignoreMinLines
+    });
+    if (options.token?.isCancellationRequested) {
+      // The user cancelled while GitHub was being searched: report nothing.
+      return DO_NOT_CACHE;
+    }
     const proceed = presentAnalysisStatus(
       outcome,
       { window: vs.window, commands: vs.commands },
       {
         isManual: item.isManual === true,
         minLines: SettingsManager.getMinFragmentLines(schemaConfig()),
-        retry: () => queue.enqueue({ ...item, id: `${item.id}-retry` }, true)
+        retry: options.retry ?? (() => queue.enqueue({ ...item, id: `${item.id}-retry` }, true))
       }
     );
     if (!proceed) {
@@ -420,24 +430,36 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
   );
   pasteMonitor.register(context, vs.workspace);
 
+  // HU-06 T2: Analyze Selection / Analyze File run in a cancellable progress notification,
+  // on fragments of any size.
+  const manualRunner = new ManualAnalysisRunner(vs.window as unknown as WindowWithProgress);
+  const runManualAnalysis = (item: QueuedAnalysisItem): Promise<unknown> =>
+    manualRunner.run(
+      [item.text],
+      (_fragment, token) =>
+        analyzeAndReportItem(item, {
+          ignoreMinLines: true,
+          token,
+          retry: () => void runManualAnalysis(item)
+        }),
+      { title: item.range ? 'SchemAI: Analyzing selection...' : 'SchemAI: Analyzing file...' }
+    );
+
   const analysisDisposables = registerAnalysisCommands(
     vs.commands,
     vs.window,
     (text, metadata) => {
       const fingerprint = CodeAnalyzer.generateFingerprint(text);
-      queue.enqueue(
-        {
-          id: `manual-${Date.now()}`,
-          text,
-          fingerprint,
-          fingerprintHash: fingerprint,
-          languageId: metadata?.languageId,
-          documentUri: metadata?.uri,
-          range: metadata?.range,
-          isManual: true
-        },
-        true
-      );
+      return runManualAnalysis({
+        id: `manual-${Date.now()}`,
+        text,
+        fingerprint,
+        fingerprintHash: fingerprint,
+        languageId: metadata?.languageId,
+        documentUri: metadata?.uri,
+        range: metadata?.range,
+        isManual: true
+      });
     },
     vs.workspace
   );
