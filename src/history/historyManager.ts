@@ -1,4 +1,5 @@
 import type * as vscode from 'vscode';
+import { rangesOverlap } from '../alerts/diagnosticsManager';
 import type { AlertInput, DiagnosticsManager } from '../alerts/diagnosticsManager';
 import type { HistoryStorage, IAuditRecord } from './historyStorage';
 
@@ -101,6 +102,19 @@ export class HistoryManager {
    * An alert ignored in a previous session has no live document data any more, so only its
    * status changes; the diagnostic comes back the next time that code is analysed.
    */
+  /**
+   * Forgets the active alerts of a range that was analysed again: they are no
+   * longer shown, so a later redraw must not bring them back. Their records
+   * stay in the audit history.
+   */
+  public releaseRange(uri: vscode.Uri, range: vscode.Range): void {
+    for (const [id, alert] of this.activeAlerts) {
+      if (alert.uri.toString() === uri.toString() && rangesOverlap(alert.range, range)) {
+        this.activeAlerts.delete(id);
+      }
+    }
+  }
+
   public async restore(id: string): Promise<boolean> {
     if (!this.getIgnored().some((record) => record.id === id)) {
       return false;
@@ -124,7 +138,8 @@ export class HistoryManager {
   private redrawDocument(uri: vscode.Uri): void {
     this.alerts.clear(uri);
     for (const alert of this.activeAlerts.values()) {
-      if (alert.uri.toString() === uri.toString()) {
+      // Low alerts are kept in the history but never shown in Problems.
+      if (alert.uri.toString() === uri.toString() && alert.severity !== 'low') {
         this.alerts.report(alert);
       }
     }

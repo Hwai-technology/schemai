@@ -180,3 +180,67 @@ describe('DiagnosticsManager as AlertLookup (HU-15 T1)', () => {
     assert.strictEqual(manager.findAlert(fakeUri('file:///other.ts'), linesRange(1, 1)), undefined);
   });
 });
+
+describe('DiagnosticsManager: per-range clearing (HU-07 pipeline)', () => {
+  const doc = fakeUri('file:///copied.ts');
+  const other = fakeUri('file:///other.ts');
+
+  it('getAlerts returns the alerts reported for a document, in order', () => {
+    const manager = new DiagnosticsManager(new FakeDiagnosticPort(), fakeBuilder);
+    const first = alert('high', { range: linesRange(1, 2) });
+    const second = alert('medium', { range: linesRange(8, 9) });
+    manager.report(first);
+    manager.report(second);
+    manager.report(alert('high', { uri: other, range: linesRange(1, 1) }));
+
+    assert.deepStrictEqual(manager.getAlerts(doc), [first, second]);
+    assert.deepStrictEqual(manager.getAlerts(fakeUri('file:///none.ts')), []);
+  });
+
+  it('clearRange removes only the alerts overlapping the analysed range', () => {
+    const port = new FakeDiagnosticPort();
+    const manager = new DiagnosticsManager(port, fakeBuilder);
+    const above = alert('high', { range: linesRange(1, 2), license: 'AGPL-3.0' });
+    const analysed = alert('high', { range: linesRange(10, 14) });
+    const below = alert('medium', { range: linesRange(20, 22), license: 'NONE' });
+    manager.report(above);
+    manager.report(analysed);
+    manager.report(below);
+    manager.report(alert('high', { uri: other, range: linesRange(10, 14) }));
+
+    manager.clearRange(doc, linesRange(11, 12));
+
+    assert.deepStrictEqual(manager.getAlerts(doc), [above, below]);
+    const remaining = diagnosticsFor(port, doc);
+    assert.strictEqual(remaining.length, 2);
+    assert.ok(remaining[0].message.includes('AGPL-3.0'));
+    assert.strictEqual(remaining[0].severity, DIAGNOSTIC_SEVERITY.Error);
+    assert.strictEqual(remaining[1].severity, DIAGNOSTIC_SEVERITY.Warning);
+    assert.strictEqual(manager.getAlerts(other).length, 1, 'other documents are untouched');
+    assert.strictEqual(manager.findAlert(doc, linesRange(10, 14)), undefined);
+  });
+
+  it('clearRange keeps an alert that only touches the analysed range at its edge', () => {
+    const manager = new DiagnosticsManager(new FakeDiagnosticPort(), fakeBuilder);
+    const touching = alert('high', {
+      range: { start: { line: 0, character: 0 }, end: { line: 5, character: 0 } } as unknown as vscode.Range
+    });
+    manager.report(touching);
+
+    manager.clearRange(doc, { start: { line: 5, character: 0 }, end: { line: 9, character: 0 } } as unknown as vscode.Range);
+
+    assert.deepStrictEqual(manager.getAlerts(doc), [touching]);
+  });
+
+  it('clearRange removes an alert with exactly the same (even empty) range', () => {
+    const port = new FakeDiagnosticPort();
+    const manager = new DiagnosticsManager(port, fakeBuilder);
+    const empty = { start: { line: 3, character: 4 }, end: { line: 3, character: 4 } } as unknown as vscode.Range;
+    manager.report(alert('high', { range: empty }));
+
+    manager.clearRange(doc, empty);
+
+    assert.deepStrictEqual(manager.getAlerts(doc), []);
+    assert.strictEqual(diagnosticsFor(port, doc).length, 0);
+  });
+});

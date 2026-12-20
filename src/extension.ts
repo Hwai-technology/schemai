@@ -4,21 +4,24 @@ import { register as registerEditorDecorator } from './alerts/editorDecorator';
 import { register as registerHoverProvider } from './alerts/hoverProvider';
 import { register as registerRiskCardPanel } from './alerts/riskCardPanel';
 import { registerAnalysisCommands } from './analysis/commands';
-import { AnalysisQueue, createPasteAnalysisHandler, QueuedAnalysisItem } from './analysis/analysisQueue';
+import { AnalysisQueue, createPasteAnalysisHandler, DO_NOT_CACHE, QueuedAnalysisItem } from './analysis/analysisQueue';
 import { CodeAnalyzer } from './analysis/codeAnalyzer';
 import { PasteMonitor } from './analysis/pasteMonitor';
 import { AuthManager } from './auth/authManager';
 import { AuthStatusBar } from './auth/authStatusBar';
 import { registerAuthCommands } from './auth/commands';
-import { SettingsManager } from './config/settings';
+import { ConfigManager } from './config/configManager';
+import { ConfigurationReader, SETTINGS_SECTION, SettingsManager } from './config/settings';
 import { detectWorkspaceLicense } from './config/workspaceLicense';
+import { AnalysisPipeline } from './core/analysisPipeline';
+import { presentAnalysisStatus } from './core/analysisStatusPresenter';
 import { HistoryManager } from './history/historyManager';
 import { HistoryStorage, HISTORY_STORAGE_KEY } from './history/historyStorage';
-import { CompatibilityMatrix } from './licenses/compatibilityMatrix';
-import { LicenseDetector } from './licenses/licenseDetector';
-import { RiskEngine } from './licenses/riskEngine';
 import { LLMService } from './llm/llmService';
+import { createNodeHttpRequester } from './network/httpRequester';
+import { RateLimitHandler } from './network/rateLimitHandler';
 import { SchemAIQuickFixProvider, IGNORE_ALERT_COMMAND } from './quickfix/codeActionProvider';
+import { GitHubSearchClient } from './search/githubSearchClient';
 import { SecretStorageService } from './security/secretStorage';
 import { TokenStore } from './security/tokens';
 import type { RiskSeverity } from './types';
@@ -226,134 +229,179 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
   // 5. Code Analysis & Paste Monitoring
   const queue = AnalysisQueue.getInstance();
 
-  const analyzeAndReportItem = async (item: QueuedAnalysisItem): Promise<void> => {
-    if (!item.text || item.text.trim().length === 0) {
-      return;
+  // Settings are read on every analysis, so changes apply without reloading the window.
+  const schemaConfig = (): ConfigurationReader =>
+    vs.workspace?.getConfiguration
+      ? vs.workspace.getConfiguration(SETTINGS_SECTION)
+      : { get: <T>(_key: string, defaultValue?: T) => defaultValue } as ConfigurationReader;
+
+  const searchClient = new GitHubSearchClient(
+    () => authManager.getAccessToken(),
+    undefined,
+    createNodeHttpRequester()
+  );
+  const pipeline = new AnalysisPipeline({
+    search: searchClient,
+    getPolicy: () => ConfigManager.getPolicy(schemaConfig()),
+    getThreshold: () => SettingsManager.getSimilarityThreshold(schemaConfig()),
+    getMinLines: () => SettingsManager.getMinFragmentLines(schemaConfig()),
+    getToken: () => authManager.getAccessToken(),
+    rateLimit: new RateLimitHandler()
+  });
+
+  /** Document and range the analysed code belongs to. */
+  const locate = (item: QueuedAnalysisItem): { uri?: vscode.Uri; range?: vscode.Range } => {
+    const uri =
+      (item.documentUri as vscode.Uri) ||
+      vs.window.activeTextEditor?.document.uri ||
+      vs.Uri?.file?.('/unknown');
+
+    let range = item.range as vscode.Range;
+    if (!range && vs.Range) {
+      if (
+        vs.window.activeTextEditor?.document.uri.toString() === uri?.toString() &&
+        vs.window.activeTextEditor.selection &&
+        !vs.window.activeTextEditor.selection.isEmpty
+      ) {
+        range = vs.window.activeTextEditor.selection;
+      } else {
+        const lineCount = Math.max(1, item.text.split('\n').length);
+        range = new vs.Range(0, 0, Math.min(lineCount, 5), 0);
+      }
     }
+    return { uri, range };
+  };
 
-    const projectLicense =
-      (vs.workspace?.getConfiguration?.('schemaAI')?.get<string>('projectLicense')) || 'MIT';
-
-    const detected = LicenseDetector.detectEmbeddedNotice(item.text);
-
-    if (detected) {
-      const compatibility = CompatibilityMatrix.evaluate(detected.spdxId, projectLicense);
-      const riskAssessment = RiskEngine.evaluateRisk(
-        {
-          repository: detected.repository,
-          url: detected.url,
-          license: detected.spdxId,
-          similarity: detected.similarity / 100
-        },
-        {
-          projectLicense,
-          allowedLicenses: ['MIT', 'APACHE-2.0', 'BSD-2-CLAUSE', 'BSD-3-CLAUSE', 'ISC'],
-          restrictedLicenses: ['GPL-2.0', 'GPL-3.0', 'AGPL-1.0', 'AGPL-3.0', 'SSPL']
-        }
-      );
-
-      const severity: RiskSeverity =
-        riskAssessment.riskLevel === 'high'
-          ? 'high'
-          : compatibility.riskLevel === 'manual-review'
-          ? 'medium'
-          : 'low';
-
-      const uri =
-        (item.documentUri as vscode.Uri) ||
-        vs.window.activeTextEditor?.document.uri ||
-        vs.Uri?.file?.('/unknown');
-
-      let range = item.range as vscode.Range;
-      if (!range && vs.Range) {
-        if (
-          vs.window.activeTextEditor?.document.uri.toString() === uri?.toString() &&
-          vs.window.activeTextEditor.selection &&
-          !vs.window.activeTextEditor.selection.isEmpty
-        ) {
-          range = vs.window.activeTextEditor.selection;
-        } else {
-          const lineCount = Math.max(1, item.text.split('\n').length);
-          range = new vs.Range(0, 0, Math.min(lineCount, 5), 0);
-        }
-      }
-
-      if (uri && range) {
-        const alert: AlertInput = {
-          uri,
-          range,
-          severity,
-          license: detected.spdxId,
-          sourceRepo: detected.repository,
-          reason: riskAssessment.reason,
-          sourceUrl: detected.url,
-          similarity: detected.similarity / 100
-        };
-
-        if (severity !== 'low') {
-          diagnosticsManager.report(alert);
-
-          const activeEditor = vs.window.activeTextEditor;
-          if (activeEditor && activeEditor.document.uri.toString() === uri.toString()) {
-            editorDecorator.apply(activeEditor, [alert]);
-          }
-          hoverProvider.update(uri, [alert]);
-        }
-
-        const record = await historyManager.record(alert);
-        sidebarProvider?.updateView();
-
-        if (severity === 'high' || severity === 'medium') {
-          const selection = await vs.window.showWarningMessage(
-            `[SchemAI] ${severity.toUpperCase()} License Risk: ${detected.spdxId} detected! ${riskAssessment.reason}`,
-            '🤖 Explain with AI',
-            '👁️ View Risk Card',
-            '🛡️ Ignore Alert'
-          );
-
-          if (selection === '🤖 Explain with AI') {
-            void vs.commands.executeCommand('schemaAI.explainRiskWithAI');
-          } else if (selection === '👁️ View Risk Card') {
-            riskCardPanel.show(
-              {
-                license: { name: detected.spdxId, spdxId: detected.spdxId },
-                severity,
-                reason: riskAssessment.reason,
-                match: {
-                  repository: detected.repository,
-                  url: detected.url,
-                  path: '',
-                  similarity: detected.similarity / 100
-                }
-              },
-              {
-                text: item.text,
-                languageId: item.languageId || 'plaintext',
-                uri,
-                range
-              }
-            );
-          } else if (selection === '🛡️ Ignore Alert') {
-            await historyManager.markFalsePositive(record.id);
-            diagnosticsManager.clear(uri);
-            sidebarProvider?.updateView();
-          }
-        } else if (item.isManual) {
-          void vs.window.showInformationMessage(
-            `SchemAI: Code analyzed — ${detected.spdxId} is compatible with project license (${projectLicense}).`
-          );
-        }
-      }
-    } else if (item.isManual) {
-      void vs.window.showInformationMessage(
-        `SchemAI: Code analyzed — No restricted license notices detected. Code is compatible with project (${projectLicense}).`
-      );
+  /** Redraws the underline and hover of a document from the alerts it still has. */
+  const refreshAlertViews = (uri: vscode.Uri): void => {
+    const alerts = diagnosticsManager.getAlerts(uri);
+    hoverProvider.update(uri, alerts);
+    const activeEditor = vs.window.activeTextEditor;
+    if (activeEditor && activeEditor.document.uri.toString() === uri.toString()) {
+      editorDecorator.apply(activeEditor, alerts);
     }
   };
 
-  queue.setWorker(async (item) => {
-    await analyzeAndReportItem(item);
-  });
+  const SEVERITY_ORDER: Record<RiskSeverity, number> = { critical: 4, high: 3, medium: 2, low: 1, none: 0 };
+
+  /** Offers the follow-up actions for a risky alert without blocking the analysis queue. */
+  const notifyRisk = (alert: AlertInput, recordId: string, item: QueuedAnalysisItem): void => {
+    const similarity = alert.similarity !== undefined ? `, ${Math.round(alert.similarity * 100)}% similar` : '';
+    void Promise.resolve(
+      vs.window.showWarningMessage(
+        `[SchemAI] ${alert.severity.toUpperCase()} License Risk: ${alert.license} code from ${alert.sourceRepo}${similarity}. ${alert.reason}`,
+        '🤖 Explain with AI',
+        '👁️ View Risk Card',
+        '🛡️ Ignore Alert'
+      )
+    ).then(async (selection) => {
+      if (selection === '🤖 Explain with AI') {
+        void vs.commands.executeCommand('schemaAI.explainRiskWithAI');
+      } else if (selection === '👁️ View Risk Card') {
+        riskCardPanel.show(
+          {
+            license: { name: alert.license, spdxId: alert.license },
+            severity: alert.severity,
+            reason: alert.reason,
+            match: {
+              repository: alert.sourceRepo,
+              url: alert.sourceUrl ?? '',
+              path: '',
+              similarity: alert.similarity ?? 0
+            }
+          },
+          {
+            text: item.text,
+            languageId: item.languageId || 'plaintext',
+            uri: alert.uri,
+            range: alert.range
+          }
+        );
+      } else if (selection === '🛡️ Ignore Alert') {
+        await historyManager.markFalsePositive(recordId);
+        refreshAlertViews(alert.uri);
+        sidebarProvider?.updateView();
+      }
+    }, () => undefined);
+  };
+
+  /**
+   * Analyses one queued item through the search pipeline and reports the result.
+   * Returns DO_NOT_CACHE when the code was not really checked (signed out,
+   * offline, rate limited, too short) so the same code is analysed again later.
+   */
+  const analyzeAndReportItem = async (item: QueuedAnalysisItem): Promise<unknown> => {
+    if (!item.text || item.text.trim().length === 0) {
+      return DO_NOT_CACHE;
+    }
+
+    // Resolved before the search, so switching files meanwhile cannot move the alert.
+    const { uri, range } = locate(item);
+    const outcome = await pipeline.analyze(item.text, item.languageId || 'plaintext');
+    const proceed = presentAnalysisStatus(
+      outcome,
+      { window: vs.window, commands: vs.commands },
+      {
+        isManual: item.isManual === true,
+        minLines: SettingsManager.getMinFragmentLines(schemaConfig()),
+        retry: () => queue.enqueue({ ...item, id: `${item.id}-retry` }, true)
+      }
+    );
+    if (!proceed) {
+      return DO_NOT_CACHE;
+    }
+
+    if (!uri || !range) {
+      return outcome;
+    }
+
+    // A new analysis of this range replaces its previous alerts; other ranges keep theirs.
+    diagnosticsManager.clearRange(uri, range);
+    historyManager.releaseRange(uri, range);
+    const alerts: AlertInput[] = outcome.findings.map((finding) => ({ ...finding, uri, range }));
+    for (const alert of alerts) {
+      if (alert.severity !== 'low') {
+        diagnosticsManager.report(alert);
+      }
+    }
+    refreshAlertViews(uri);
+
+    if (alerts.length === 0) {
+      if (item.isManual) {
+        const threshold = Math.round(SettingsManager.getSimilarityThreshold(schemaConfig()) * 100);
+        void vs.window.showInformationMessage(
+          `SchemAI: Code analyzed — no public GitHub source found with at least ${threshold}% similarity.`
+        );
+      }
+      return outcome;
+    }
+
+    const records = [];
+    for (const alert of alerts) {
+      records.push(await historyManager.record(alert));
+    }
+    sidebarProvider?.updateView();
+
+    let top = 0;
+    alerts.forEach((alert, index) => {
+      if (SEVERITY_ORDER[alert.severity] > SEVERITY_ORDER[alerts[top].severity]) {
+        top = index;
+      }
+    });
+
+    const topAlert = alerts[top];
+    if (topAlert.severity === 'high' || topAlert.severity === 'medium' || topAlert.severity === 'critical') {
+      notifyRisk(topAlert, records[top].id, item);
+    } else if (item.isManual) {
+      const projectLicense = SettingsManager.getProjectLicense(schemaConfig());
+      void vs.window.showInformationMessage(
+        `SchemAI: Code analyzed — ${topAlert.license} (${topAlert.sourceRepo}) is compatible with the project license (${projectLicense}).`
+      );
+    }
+    return outcome;
+  };
+
+  queue.setWorker((item) => analyzeAndReportItem(item));
 
   const pasteHandler = createPasteAnalysisHandler(queue, (text) => CodeAnalyzer.generateFingerprint(text));
 
@@ -398,22 +446,29 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
   if (vs.commands?.registerCommand) {
     context.subscriptions.push(
       vs.commands.registerCommand('schemaAI.checkLastPasted', async () => {
+        // Where the alert goes is decided now, before any await: the user may switch files meanwhile.
+        const editor = vs.window.activeTextEditor;
+        const selection = editor?.selection && !editor.selection.isEmpty ? editor.selection : undefined;
+
         const text = await vs.env.clipboard.readText();
         if (!text || text.trim().length === 0) {
           void vs.window.showInformationMessage('SchemAI: Clipboard is empty.');
           return;
         }
         const fingerprint = CodeAnalyzer.generateFingerprint(text);
-        queue.enqueue(
-          {
-            id: `clipboard-${Date.now()}`,
-            text,
-            fingerprint,
-            fingerprintHash: fingerprint,
-            isManual: true
-          },
-          true
-        );
+        const item: QueuedAnalysisItem = {
+          id: `clipboard-${Date.now()}`,
+          text,
+          fingerprint,
+          fingerprintHash: fingerprint,
+          isManual: true
+        };
+        if (editor) {
+          const lineCount = Math.max(1, text.split('\n').length);
+          item.documentUri = editor.document.uri;
+          item.range = selection ?? (vs.Range ? new vs.Range(0, 0, Math.min(lineCount, 5), 0) : undefined);
+        }
+        queue.enqueue(item, true);
       })
     );
   }
