@@ -562,6 +562,35 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
       assert.ok(diagnostic.message.includes('GPL-3.0') && diagnostic.message.includes('gnu/wired-checksum'), diagnostic.message);
     });
 
+    it('"Explain with AI" on a warning explains that alert, not the last one recorded (P11)', async () => {
+      const code = codeNamed('severalSources');
+      const file = { path: 'src/checksum.c', content: fileAround(code) };
+      for (const [repo, spdx] of [['gnu/several-sources', 'GPL-3.0'], ['mit/several-sources', 'MIT']]) {
+        github.files.set(repo, file);
+        github.licenses.set(repo, spdx);
+      }
+      github.searchResults = ['gnu/several-sources', 'mit/several-sources']; // MIT is recorded last
+      // Without a key the provider is never called: the fixed summary names the explained license.
+      state.config = { llmProvider: 'deepseek', llmLocale: 'en' };
+      state.answer = '🤖 Explain with AI';
+      const explanation = () => state.shown.find((m) => m.message.includes('AI Explanation'))?.message;
+      const originalExecute = fakeVsCode.commands.executeCommand;
+      fakeVsCode.commands.executeCommand = async (id: string, ...args: unknown[]) => commands.get(id)?.(...args);
+      try {
+        await runCheckLastPasted(code);
+        await waitFor(() => explanation() !== undefined, 'the explanation');
+        assert.ok(explanation()?.includes('GPL-3.0 is a strong copyleft'), explanation());
+
+        // From a menu, VS Code passes a Uri instead of a record id: the latest alert is explained.
+        state.shown = [];
+        await commands.get('schemaAI.explainRiskWithAI')?.(fakeVsCode.Uri.file('/work/a.c'));
+        await waitFor(() => explanation() !== undefined, 'the explanation from the menu');
+        assert.ok(explanation()?.includes('MIT is a permissive license'), explanation());
+      } finally {
+        fakeVsCode.commands.executeCommand = originalExecute;
+      }
+    });
+
     it('applies schemaAI.similarityThreshold: a half-copied file is reported only under a low threshold', async () => {
       const code = codeNamed('halfway');
       const firstHalf = code.split('\n').slice(0, 5).join('\n');
