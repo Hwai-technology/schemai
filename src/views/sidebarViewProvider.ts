@@ -23,7 +23,9 @@ export class SchemAISidebarViewProvider implements vscode.WebviewViewProvider {
     private readonly extensionUri?: vscode.Uri,
     private readonly explainRecord?: (record: IAuditRecord) => Promise<ExplanationResult>,
     /** Opens the risk card of a record ("Details" in Recent Detections). */
-    private readonly openRecord?: (record: IAuditRecord) => void
+    private readonly openRecord?: (record: IAuditRecord) => void,
+    /** The extension's version (package.json), shown in the header; no badge when unknown. */
+    private readonly version?: string
   ) {
     this.historyManager.onHistoryChanged(() => {
       this.updateView();
@@ -439,7 +441,7 @@ export class SchemAISidebarViewProvider implements vscode.WebviewViewProvider {
       }
       <div class="brand-title">SchemAI</div>
     </div>
-    <div class="version-pill">v3.0.1</div>
+    ${this.version ? `<div class="version-pill">v${escapeHtml(this.version)}</div>` : ''}
   </div>
 
   <!-- Quick Action Toolbar -->

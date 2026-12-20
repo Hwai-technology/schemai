@@ -31,6 +31,12 @@ import type { RiskSeverity } from './types';
 import { HistoryTreeProvider } from './views/historyTreeProvider';
 import { SchemAISidebarViewProvider } from './views/sidebarViewProvider';
 
+/** The version in the extension's package.json, read at runtime; undefined when VS Code does not give it. */
+function extensionVersion(context: vscode.ExtensionContext): string | undefined {
+  const version: unknown = (context as Partial<vscode.ExtensionContext>).extension?.packageJSON?.version;
+  return typeof version === 'string' && version.length > 0 ? version : undefined;
+}
+
 /**
  * Extension entry point activated when VS Code starts up.
  * Coordinates feature registration and module lifecycle wiring.
@@ -114,7 +120,8 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
         // The code is kept in memory only: an older record gets its card without it.
         const code = analysedCode.get(record.id);
         riskCardPanel.show(riskCardFromRecord(record), code ? { text: code } : undefined);
-      }
+      },
+      extensionVersion(context)
     );
     context.subscriptions.push(
       vs.window.registerWebviewViewProvider(SchemAISidebarViewProvider.viewType, sidebarProvider)
