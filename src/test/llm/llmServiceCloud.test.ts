@@ -111,6 +111,20 @@ describe('LLMService with a cloud provider (P11)', () => {
     assert.ok(result.text.indexOf('does not match') < result.text.indexOf('Not compatible.'), 'the warning goes first');
   });
 
+  it('shows the verdict of the rules, not the one of the model, when they differ', async () => {
+    const wrong = good.replace('incompatible', 'compatible');
+    for (const [locale, expected, forbidden] of [
+      ['en', 'Compatibility: Not compatible', 'Compatibility: Compatible'],
+      ['es', 'Compatibilidad: No compatible', 'Compatibilidad: Compatible']
+    ]) {
+      const { service } = setup({ replies: [wrong], config: { locale } });
+      const { text } = await service.explainRisk('x', 'GPL-3.0', 'MIT');
+      assert.ok(text.includes(expected), text);
+      assert.ok(!text.includes(forbidden), text);
+      assert.ok(text.includes('- Rewrite it'), 'the explanation of the model is kept');
+    }
+  });
+
   it('explains failures in Spanish when that is the language', async () => {
     const { service } = setup({ secrets: {}, config: { locale: 'es' } });
     assert.ok((await service.explainRisk('x', 'GPL-3.0', 'MIT')).text.includes('clave'));
