@@ -19,6 +19,9 @@ export type PasteHandler = (paste: DetectedPasteEvent) => void;
  */
 export type AutoAnalyzeGate = () => boolean;
 
+/** Builds a range (vscode.Range in the extension; a fake in tests). */
+export type RangeFactory = (startLine: number, startCharacter: number, endLine: number, endCharacter: number) => vscode.Range;
+
 export interface WorkspaceEventSource {
   onDidChangeTextDocument: (
     listener: (e: vscode.TextDocumentChangeEvent) => any
@@ -36,7 +39,8 @@ export class PasteMonitor {
   constructor(
     clipboard: ClipboardReader,
     onPaste: PasteHandler,
-    isAutoAnalyzeEnabled?: AutoAnalyzeGate
+    isAutoAnalyzeEnabled?: AutoAnalyzeGate,
+    _createRange?: RangeFactory
   ) {
     this.clipboard = clipboard;
     this.onPaste = onPaste;

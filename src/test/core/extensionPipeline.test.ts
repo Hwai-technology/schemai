@@ -741,6 +741,29 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
       assert.ok(!state.shown.some((m) => /no public GitHub source found/.test(m.message)));
     });
 
+    it('the diagnostic covers the whole pasted range: lines 10-48, not the first character (acceptance bug 2)', async function () {
+      this.timeout(6000);
+      const document = '/work/whole-range.c';
+      const pasted = Array.from(
+        { length: 39 },
+        (_, i) => `  int wholeRangeStage${i} = computeWholeRangeStage${i}(inputBuffer${i}, outputBuffer${i});`
+      );
+      publish('gnu/whole-range', 'GPL-3.0', fileAround(pasted.join('\n')));
+      const text = `${pasted.join('\n')}\n`;
+      state.clipboard = text;
+
+      // VS Code reports a paste into an empty line as an insertion at an empty range.
+      const event = { document: { uri: fakeVsCode.Uri.file(document), languageId: 'c' }, contentChanges: [{ text, range: new Range(9, 0, 9, 0) }] };
+      documentListeners.forEach((listener) => listener(event));
+      await waitFor(() => diagnosticsOf(document).length === 1, 'the paste alert', 3000);
+
+      const [diagnostic] = diagnosticsOf(document) as unknown as Array<{ range: Range }>;
+      assert.deepStrictEqual(
+        { start: diagnostic.range.start, end: diagnostic.range.end },
+        { start: new Position(9, 0), end: new Position(47, pasted[38].length) }
+      );
+    });
+
     it('alerts in every file the same code is pasted into, without searching again (review #83 B7)', async function () {
       this.timeout(6000);
       const code = codeNamed('twoFiles');
