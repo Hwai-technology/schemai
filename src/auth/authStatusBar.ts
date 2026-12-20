@@ -35,21 +35,35 @@ export class AuthStatusBar {
       }),
       authManager.onDidChangeSession(() => void this.refresh())
     ];
+    // Visible right away: until the session is known the user is not connected, and
+    // an item without text is not shown by VS Code at all.
+    this.showNotConnected();
     item.show();
+    void this.refresh();
   }
 
+  /** Reads the session again; a session that cannot be read counts as not connected. */
   public async refresh(): Promise<void> {
-    const session = await this.authManager.getCurrentSession();
+    let session: Awaited<ReturnType<AuthManager['getCurrentSession']>>;
+    try {
+      session = await this.authManager.getCurrentSession();
+    } catch {
+      session = undefined;
+    }
     if (session) {
       const account = session.account?.label ?? 'connected';
       this.item.text = `GitHub: ${account}`;
       this.item.tooltip = `SchemAI is using the GitHub account ${account}. Click to sign out.`;
       this.item.command = DISCONNECT_COMMAND;
     } else {
-      this.item.text = NOT_CONNECTED_TEXT;
-      this.item.tooltip = 'SchemAI is not connected to GitHub. Click to sign in.';
-      this.item.command = LOGIN_COMMAND;
+      this.showNotConnected();
     }
+  }
+
+  private showNotConnected(): void {
+    this.item.text = NOT_CONNECTED_TEXT;
+    this.item.tooltip = 'SchemAI is not connected to GitHub. Click to sign in.';
+    this.item.command = LOGIN_COMMAND;
   }
 
   public dispose(): void {

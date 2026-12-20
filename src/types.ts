@@ -95,6 +95,13 @@ export interface LicenseInfo {
     readonly name?: string;
 }
 
+/** What GitHub says about a repository (GET /repos/{owner}/{repo}): used to find the canonical source. */
+export interface RepositoryInfo {
+    readonly license: LicenseInfo;
+    readonly fork: boolean;
+    readonly stargazersCount: number;
+}
+
 /** Result of evaluating a source match against the project license policy. */
 export interface RiskAssessment {
     readonly severity: RiskSeverity;

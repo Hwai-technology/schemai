@@ -60,6 +60,42 @@ const state = {
 };
 
 const commands = new Map<string, (...args: unknown[]) => unknown>();
+interface WebviewViewProviderLike {
+  resolveWebviewView(view: unknown, context: unknown, token: unknown): void;
+}
+/** Webview view providers the extension registered (the SchemAI Dashboard). */
+const webviewViewProviders: WebviewViewProviderLike[] = [];
+
+/** HTML of the Dashboard the last openDashboard() rendered. */
+let lastDashboardHtml = '';
+
+/** Opens the SchemAI Dashboard and returns a function that posts a message from its page. */
+const openDashboard = (): ((message: unknown) => Promise<void>) => {
+  let listener: ((message: unknown) => unknown) | undefined;
+  const view = {
+    webview: {
+      options: {},
+      html: '',
+      asWebviewUri: (uri: unknown) => uri,
+      cspSource: 'vscode-resource:',
+      onDidReceiveMessage: (handler: (message: unknown) => unknown) => {
+        listener = handler;
+        return { dispose: () => undefined };
+      }
+    }
+  };
+  assert.strictEqual(webviewViewProviders.length, 1, 'the dashboard provider is registered');
+  webviewViewProviders[0].resolveWebviewView(view, {}, { isCancellationRequested: false });
+  lastDashboardHtml = view.webview.html;
+  return async (message: unknown) => {
+    await listener?.(message);
+  };
+};
+
+/** Every status bar item the extension created. */
+const statusBarItems: Array<{ text: string; shown: boolean }> = [];
+/** Every webview panel the extension created (the risk card reuses its panel while it is open). */
+const webviewPanels: Array<{ webview: { html: string } }> = [];
 /** Listeners of vscode.workspace.onDidChangeTextDocument (the paste monitor), to simulate a real paste. */
 const documentListeners: Array<(event: unknown) => void> = [];
 
@@ -97,15 +133,26 @@ const fakeVsCode: any = {
     showInformationMessage: show('info'),
     showWarningMessage: show('warning'),
     showQuickPick: async () => undefined,
-    createStatusBarItem: () => ({ show: () => undefined, hide: () => undefined, dispose: () => undefined }),
+    createStatusBarItem: () => {
+      const item = { text: '', shown: false, show: () => (item.shown = true), hide: () => undefined, dispose: () => undefined };
+      statusBarItems.push(item);
+      return item;
+    },
     createTextEditorDecorationType: () => ({ key: 'test', dispose: () => undefined }),
-    createWebviewPanel: () => ({
-      webview: { html: '', onDidReceiveMessage: () => ({ dispose: () => undefined }) },
-      reveal: () => undefined,
-      onDidDispose: () => ({ dispose: () => undefined }),
-      dispose: () => undefined
-    }),
-    registerWebviewViewProvider: () => ({ dispose: () => undefined }),
+    createWebviewPanel: () => {
+      const panel = {
+        webview: { html: '', onDidReceiveMessage: () => ({ dispose: () => undefined }) },
+        reveal: () => undefined,
+        onDidDispose: () => ({ dispose: () => undefined }),
+        dispose: () => undefined
+      };
+      webviewPanels.push(panel);
+      return panel;
+    },
+    registerWebviewViewProvider: (_viewType: string, provider: unknown) => {
+      webviewViewProviders.push(provider as WebviewViewProviderLike);
+      return { dispose: () => undefined };
+    },
     registerTreeDataProvider: () => ({ dispose: () => undefined }),
     withProgress: async (_options: unknown, task: (p: unknown, t: unknown) => unknown) =>
       task({ report: () => undefined }, { isCancellationRequested: false })
@@ -196,6 +243,8 @@ const fakeVsCode: any = {
 };
 
 const UNKNOWN_DOCUMENT = 'file:///unknown';
+/** Version in the fake context.extension.packageJSON: deliberately not the real one. */
+const TEST_EXTENSION_VERSION = '9.8.7-test';
 
 const PLAIN_CODE = [
   'export function computeRollingChecksum(payloadBuffer: Uint8Array, windowSize: number): number {',
@@ -235,6 +284,22 @@ const runCheckLastPasted = async (text: string): Promise<void> => {
   await handler();
 };
 
+/** Runs an analysis, clicks "View Risk Card" on its warning and returns the card's HTML. */
+const viewRiskCard = async (analyse: () => Promise<void>): Promise<string> => {
+  webviewPanels.forEach((panel) => {
+    panel.webview.html = '';
+  });
+  state.answer = '👁️ View Risk Card';
+  try {
+    await analyse();
+    const rendered = () => webviewPanels.find((panel) => panel.webview.html.length > 0);
+    await waitFor(() => rendered() !== undefined, 'the risk card');
+    return rendered()?.webview.html ?? '';
+  } finally {
+    state.answer = undefined;
+  }
+};
+
 describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)', () => {
   let extension: { activate: (context: vscode.ExtensionContext, vs?: unknown) => void; deactivate: () => void };
   /** The extension's workspaceState (the audit history lives here). */
@@ -247,6 +312,7 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
     const context = {
       subscriptions: [],
       extensionUri: { toString: () => 'file:///ext', fsPath: '/ext' },
+      extension: { packageJSON: { version: TEST_EXTENSION_VERSION } },
       secrets: {
         get: async () => undefined,
         store: async () => undefined,
@@ -284,6 +350,14 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
     Module._load = originalLoad;
   });
 
+  it('shows "GitHub: not connected" in the status bar after activation without a session (acceptance bug 1)', () => {
+    // Activated in before() with no GitHub session and no session change since.
+    const githubItem = statusBarItems.find((item) => item.text.startsWith('GitHub:'));
+    assert.ok(githubItem, JSON.stringify(statusBarItems));
+    assert.strictEqual(githubItem.text, 'GitHub: not connected');
+    assert.strictEqual(githubItem.shown, true);
+  });
+
   it('warns a signed-out user that the code was NOT checked and offers "Sign in" (no false clean result)', async () => {
     state.answer = 'Sign in';
 
@@ -311,8 +385,223 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
     assert.ok(state.shown[0].message.includes('HIGH'), state.shown[0].message);
   });
 
+  it('"View Risk Card" of a license found in a header has no Path row (acceptance bug 3)', async () => {
+    const html = await viewRiskCard(() => runCheckLastPasted(GPL_CODE));
+
+    assert.ok(html.includes('GPL-3.0'), html);
+    assert.ok(!html.includes('<dt>Path</dt>'), html);
+  });
+
+  describe('Dashboard version badge (acceptance bug 7)', () => {
+    const renderDashboard = (version?: string): string => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { SchemAISidebarViewProvider } = require('../../views/sidebarViewProvider');
+      const historyManager = { onHistoryChanged: () => ({ dispose: () => undefined }), getRecords: () => [] };
+      const provider = new SchemAISidebarViewProvider(historyManager, undefined, undefined, undefined, undefined, version);
+      const view = { webview: { options: {}, html: '', asWebviewUri: (u: unknown) => u, onDidReceiveMessage: () => ({ dispose: () => undefined }) } };
+      provider.resolveWebviewView(view, {}, {});
+      return view.webview.html;
+    };
+
+    it('shows the version it was given, not a hard-coded one', () => {
+      const html = renderDashboard('1.2.3');
+
+      assert.ok(html.includes('<div class="version-pill">v1.2.3</div>'), html);
+      assert.ok(!html.includes('v3.0.1'), 'no hard-coded version');
+    });
+
+    it('shows no version badge when the version is unknown', () => {
+      const html = renderDashboard(undefined);
+
+      assert.ok(!html.includes('class="version-pill"'), 'no badge rather than a wrong version');
+    });
+
+    it('activate() passes context.extension.packageJSON.version to the Dashboard', () => {
+      openDashboard();
+
+      assert.ok(lastDashboardHtml.includes(`<div class="version-pill">v${TEST_EXTENSION_VERSION}</div>`), lastDashboardHtml);
+    });
+  });
+
+  describe('Dashboard "Details" opens the risk card of that record (acceptance bug 6)', () => {
+    type StoredRecord = { id: string; license?: string; sourceUrl?: string };
+    const records = () => (workspaceState.get(HISTORY_STORAGE_KEY) as StoredRecord[] | undefined) ?? [];
+    const cardAfter = async (post: () => Promise<void>): Promise<string> => {
+      webviewPanels.forEach((panel) => {
+        panel.webview.html = '';
+      });
+      await post();
+      const rendered = webviewPanels.find((panel) => panel.webview.html.length > 0);
+      assert.ok(rendered, 'a risk card panel was rendered');
+      return rendered.webview.html;
+    };
+
+    it('openEntry shows that record: license, source, reason and the pasted code, without an empty Path', async () => {
+      const before = records().length;
+      await runCheckLastPasted(GPL_CODE);
+      await waitFor(() => records().length > before, 'the audit record');
+      // The record is stored just before its code is kept; a user clicks long after both.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const record = records()[records().length - 1];
+      state.shown = [];
+
+      const post = openDashboard();
+      const html = await cardAfter(() => post({ command: 'openEntry', id: record.id }));
+
+      assert.ok(html.includes('GPL-3.0'), html);
+      assert.ok(html.includes(record.sourceUrl ?? '<missing>'), html);
+      assert.ok(html.includes('<dt>Reason</dt>'), html);
+      assert.ok(html.includes('Pasted code') && html.includes('int checksum(const char *buffer, int length)'), html);
+      assert.ok(!html.includes('<dt>Path</dt>'), 'a header license has no file path');
+      assert.ok(!state.shown.some((m) => m.message.startsWith('SchemAI Audit [')), 'no notification instead of the card');
+    });
+
+    it('opens the card without the "Pasted code" section for a record whose code is not kept (older records)', async () => {
+      const old = {
+        id: 'older-record',
+        timestamp: Date.now() - 86_400_000,
+        filePath: 'file:///work/old.c',
+        sourceUrl: 'gnu/old-source',
+        license: 'GPL-3.0',
+        riskLevel: 'high',
+        reason: 'An older GPL alert',
+        reviewStatus: 'PENDING'
+      };
+      workspaceState.set(HISTORY_STORAGE_KEY, [...records(), old]);
+
+      const post = openDashboard();
+      const html = await cardAfter(() => post({ command: 'openEntry', id: old.id }));
+
+      assert.ok(html.includes('gnu/old-source') && html.includes('An older GPL alert'), html);
+      assert.ok(!html.includes('Pasted code'), html);
+      assert.ok(!html.includes('<dt>Path</dt>') && !html.includes('NaN'), html);
+    });
+  });
+
+  it('Analyze File on GPL-3.0 code in a GPL-3.0 project says compatible, with no alert (acceptance bug 8)', async () => {
+    // projectLicense GPL-3.0, restrictedLicenses left at its default (which includes GPL-3.0).
+    state.config = { projectLicense: 'GPL-3.0' };
+    fakeVsCode.window.activeTextEditor = {
+      document: { uri: fakeVsCode.Uri.file('/work/gpl-project.c'), languageId: 'c', getText: () => GPL_CODE },
+      selection: new Range(0, 0, 0, 0),
+      setDecorations: () => undefined
+    } as never;
+
+    await commands.get('schemaAI.analyzeFile')?.();
+    await waitFor(() => state.shown.length > 0, 'the result message');
+
+    assert.deepStrictEqual(state.diagnostics.get('file:///work/gpl-project.c') ?? [], []);
+    assert.ok(!state.shown.some((m) => m.kind === 'warning' || /restricted/.test(m.message)), JSON.stringify(state.shown));
+    assert.ok(
+      state.shown.some((m) => m.kind === 'info' && /GPL-3\.0.*is compatible with the project license \(GPL-3\.0\)/.test(m.message)),
+      JSON.stringify(state.shown)
+    );
+  });
+
+  describe('alerts follow their lines when code is added or removed above them (review #85, Malyus20)', () => {
+    const fire = (document: string, text: string, range: Range) =>
+      documentListeners.forEach((listener) =>
+        listener({ document: { uri: fakeVsCode.Uri.file(document), languageId: 'c' }, contentChanges: [{ text, range }] })
+      );
+    const diagnosticsAt = (document: string) =>
+      (state.diagnostics.get(`file://${document}`) ?? []) as unknown as Array<{ range: Range; message: string }>;
+
+    it('pasting MIT-header code at line 6 keeps the GPL alert of the code pasted at line 10', async function () {
+      this.timeout(5000);
+      const document = '/work/paste-above.c';
+      state.clipboard = GPL_CODE;
+      fire(document, GPL_CODE, new Range(9, 0, 9, 0));
+      await waitFor(() => diagnosticsAt(document).length === 1, 'the GPL alert', 3000);
+
+      state.clipboard = MIT_CODE;
+      fire(document, MIT_CODE, new Range(5, 0, 5, 0));
+      await new Promise((resolve) => setTimeout(resolve, 900));
+
+      const diagnostics = diagnosticsAt(document);
+      assert.strictEqual(diagnostics.length, 1, 'the GPL code is still in the file');
+      assert.ok(diagnostics[0].message.includes('GPL-3.0'), diagnostics[0].message);
+      // MIT_CODE has no final newline: it adds one line break fewer than it has lines.
+      assert.strictEqual(diagnostics[0].range.start.line, 9 + MIT_CODE.split('\n').length - 1, 'moved down with its code');
+    });
+
+    describe('edits at, inside or over an alert (review #85 round 2, Malyus20)', () => {
+      // GPL_CODE has no final newline: pasted at line 10 it covers lines 10-15 (0-based 9-14), ending after '}'.
+      const gplLines = GPL_CODE.split('\n');
+      const gplEnd = { line: 9 + gplLines.length - 1, character: gplLines[gplLines.length - 1].length };
+      const pasteGplAtLine10 = async (document: string): Promise<void> => {
+        state.clipboard = GPL_CODE;
+        fire(document, GPL_CODE, new Range(9, 0, 9, 0));
+        await waitFor(() => diagnosticsAt(document).length === 1, 'the GPL alert', 3000);
+      };
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 900));
+
+      it('paste GPL code, press Enter, paste clean code below: the GPL alert stays (blocker)', async function () {
+        this.timeout(5000);
+        const document = '/work/enter-then-paste.c';
+        await pasteGplAtLine10(document);
+
+        fire(document, '\n', new Range(gplEnd.line, gplEnd.character, gplEnd.line, gplEnd.character));
+        state.clipboard = MIT_CODE;
+        fire(document, MIT_CODE, new Range(gplEnd.line + 1, 0, gplEnd.line + 1, 0));
+        await settle();
+
+        const diagnostics = diagnosticsAt(document);
+        assert.strictEqual(diagnostics.length, 1, JSON.stringify(diagnostics));
+        assert.ok(diagnostics[0].message.includes('GPL-3.0'), diagnostics[0].message);
+        assert.deepStrictEqual(
+          [diagnostics[0].range.start.line, diagnostics[0].range.end.line, diagnostics[0].range.end.character],
+          [9, gplEnd.line, gplEnd.character],
+          'the alert does not grow over the code typed or pasted after it'
+        );
+      });
+
+      it('paste GPL code, undo, paste it again: exactly 1 alert, none with an empty range', async function () {
+        this.timeout(5000);
+        const document = '/work/undo-repaste.c';
+        await pasteGplAtLine10(document);
+
+        fire(document, '', new Range(9, 0, gplEnd.line, gplEnd.character)); // undo the paste
+        state.clipboard = GPL_CODE;
+        fire(document, GPL_CODE, new Range(9, 0, 9, 0));
+        await settle();
+
+        const diagnostics = diagnosticsAt(document);
+        assert.strictEqual(diagnostics.length, 1, JSON.stringify(diagnostics));
+        const { start, end } = diagnostics[0].range;
+        assert.ok(start.line !== end.line || start.character !== end.character, 'no empty-range alert');
+      });
+
+      it('paste GPL code, then paste clean code over the whole document: 0 alerts', async function () {
+        this.timeout(5000);
+        const document = '/work/replace-all.c';
+        await pasteGplAtLine10(document);
+
+        state.clipboard = MIT_CODE;
+        fire(document, MIT_CODE, new Range(0, 0, gplEnd.line, gplEnd.character)); // select all, paste
+        await settle();
+
+        assert.deepStrictEqual(diagnosticsAt(document), []);
+      });
+    });
+
+    it('deleting lines above an alert moves it up', async function () {
+      this.timeout(5000);
+      const document = '/work/delete-above.c';
+      state.clipboard = GPL_CODE;
+      fire(document, GPL_CODE, new Range(9, 0, 9, 0));
+      await waitFor(() => diagnosticsAt(document).length === 1, 'the GPL alert', 3000);
+
+      fire(document, '', new Range(2, 0, 5, 0));
+
+      const [diagnostic] = diagnosticsAt(document);
+      assert.strictEqual(diagnostic.range.start.line, 6);
+      assert.strictEqual(diagnostic.range.end.line, 6 + GPL_CODE.split('\n').length - 1);
+    });
+  });
+
   it('uses schemaAI.restrictedLicenses from the settings instead of a hard-coded list', async () => {
-    state.config = { restrictedLicenses: ['MIT'] };
+    // MIT is in no default list; the project is not MIT (its own license is always compatible, bug 8).
+    state.config = { projectLicense: 'Apache-2.0', restrictedLicenses: ['MIT'] };
 
     await runCheckLastPasted(MIT_CODE);
     await waitFor(() => state.shown.length > 0, 'the risk warning');
@@ -415,8 +704,10 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
     const github = {
       /** Repository -> [path, file content] returned by the code search and the contents API. */
       files: new Map<string, { path: string; content: string }>(),
-      /** Repository -> SPDX id from /repos/{repo}/license (absent: 404). */
+      /** Repository -> SPDX id from /repos/{repo} and /repos/{repo}/license (absent: 404). */
       licenses: new Map<string, string>(),
+      /** Repository -> stargazers_count and fork flag from /repos/{repo} (default: 0 stars, not a fork). */
+      metadata: new Map<string, { stars?: number; fork?: boolean }>(),
       /** Repositories the next code search returns. */
       searchResults: [] as string[],
       offline: false,
@@ -438,6 +729,22 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
           };
         });
         return { status: 200, body: JSON.stringify({ total_count: items.length, items }) };
+      }
+      const repository = /^\/repos\/([^/]+\/[^/]+)$/.exec(url.pathname);
+      if (repository) {
+        const name = decodeURIComponent(repository[1]);
+        const spdx = github.licenses.get(name);
+        if (!spdx) {
+          return { status: 404, body: '{"message":"Not Found"}' };
+        }
+        const meta = github.metadata.get(name) ?? {};
+        const body = {
+          full_name: name,
+          fork: meta.fork ?? false,
+          stargazers_count: meta.stars ?? 0,
+          license: { key: spdx.toLowerCase(), name: spdx, spdx_id: spdx }
+        };
+        return { status: 200, body: JSON.stringify(body) };
       }
       const license = /^\/repos\/([^/]+\/[^/]+)\/license$/.exec(url.pathname);
       if (license) {
@@ -545,6 +852,7 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
       state.session = { accessToken: 'test-session', account: { label: 'tester' } };
       github.files.clear();
       github.licenses.clear();
+      github.metadata.clear();
       github.searchResults = [];
       github.offline = false;
       github.requests = [];
@@ -565,21 +873,33 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
     });
 
     it('"Explain with AI" on a warning explains that alert, not the last one recorded (P11)', async () => {
-      const code = codeNamed('severalSources');
-      const file = { path: 'src/checksum.c', content: fileAround(code) };
-      for (const [repo, spdx] of [['gnu/several-sources', 'GPL-3.0'], ['mit/several-sources', 'MIT']]) {
-        github.files.set(repo, file);
-        github.licenses.set(repo, spdx);
-      }
-      github.searchResults = ['gnu/several-sources', 'mit/several-sources']; // MIT is recorded last
+      // One analysis gives one (canonical) source, so the GPL warning is answered only after
+      // a second analysis has recorded an MIT alert: the warning must still explain GPL.
+      const gplCode = codeNamed('severalSourcesGpl');
+      const mitCode = codeNamed('severalSourcesMit');
       // Without a key the provider is never called: the fixed summary names the explained license.
       state.config = { llmProvider: 'deepseek', llmLocale: 'en' };
-      state.answer = '🤖 Explain with AI';
       const explanation = () => state.shown.find((m) => m.message.includes('AI Explanation'))?.message;
       const originalExecute = fakeVsCode.commands.executeCommand;
+      const originalWarning = fakeVsCode.window.showWarningMessage;
+      let answerWarning: ((item: string) => void) | undefined;
       fakeVsCode.commands.executeCommand = async (id: string, ...args: unknown[]) => commands.get(id)?.(...args);
+      fakeVsCode.window.showWarningMessage = (message: string, ...items: string[]) => {
+        state.shown.push({ kind: 'warning', message, items });
+        return new Promise<string>((resolve) => {
+          answerWarning = resolve;
+        });
+      };
       try {
-        await runCheckLastPasted(code);
+        publish('gnu/several-sources', 'GPL-3.0', fileAround(gplCode));
+        await runCheckLastPasted(gplCode);
+        await waitFor(() => answerWarning !== undefined, 'the GPL warning');
+
+        publish('mit/several-sources', 'MIT', fileAround(mitCode));
+        await runCheckLastPasted(mitCode);
+        await waitFor(() => state.shown.some((m) => m.message.includes('mit/several-sources')), 'the MIT result');
+
+        answerWarning?.('🤖 Explain with AI');
         await waitFor(() => explanation() !== undefined, 'the explanation');
         assert.ok(explanation()?.includes('GPL-3.0 is a strong copyleft'), explanation());
 
@@ -590,7 +910,62 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
         assert.ok(explanation()?.includes('MIT is a permissive license'), explanation());
       } finally {
         fakeVsCode.commands.executeCommand = originalExecute;
+        fakeVsCode.window.showWarningMessage = originalWarning;
       }
+    });
+
+    it('reports the canonical source (expressjs/express, MIT) and not a repository that vendored it (acceptance bug 5)', async () => {
+      const code = codeNamed('sendFile');
+      const file = { path: 'lib/response.js', content: fileAround(code) };
+      github.files.set('Eric-Gurt/StarDefenders2D', { ...file, path: 'node_modules/express/lib/response.js' });
+      github.files.set('expressjs/express', file);
+      github.licenses.set('Eric-Gurt/StarDefenders2D', 'GPL-3.0');
+      github.licenses.set('expressjs/express', 'MIT');
+      github.metadata.set('Eric-Gurt/StarDefenders2D', { stars: 3 });
+      github.metadata.set('expressjs/express', { stars: 65000 });
+      github.searchResults = ['Eric-Gurt/StarDefenders2D', 'expressjs/express'];
+
+      await runCheckLastPasted(code);
+      await waitFor(() => state.shown.length > 0, 'the result message');
+
+      assert.deepStrictEqual(state.diagnostics.get(UNKNOWN_DOCUMENT) ?? [], [], 'MIT in an MIT project: no alert');
+      assert.ok(!state.shown.some((m) => m.kind === 'warning'), JSON.stringify(state.shown));
+      assert.ok(
+        state.shown.some((m) => m.kind === 'info' && m.message.includes('Code analyzed — MIT (expressjs/express) is compatible')),
+        JSON.stringify(state.shown)
+      );
+    });
+
+    it('"View Risk Card" shows the path of the matched file in the source repository (acceptance bug 3)', async () => {
+      const code = codeNamed('riskCardPath');
+      publish('gnu/risk-card-path', 'GPL-3.0', fileAround(code));
+
+      const html = await viewRiskCard(() => runCheckLastPasted(code));
+
+      assert.ok(html.includes('<dt>Path</dt><dd>src/checksum.c</dd>'), html);
+    });
+
+    it('Dashboard "Details" of a GitHub record shows its file path, link and similarity (acceptance bug 6)', async () => {
+      const code = codeNamed('dashboardDetails');
+      publish('gnu/dashboard-details', 'GPL-3.0', fileAround(code));
+      type StoredRecord = { id: string; sourceUrl?: string };
+      const records = () => (workspaceState.get(HISTORY_STORAGE_KEY) as StoredRecord[] | undefined) ?? [];
+
+      await runCheckLastPasted(code);
+      await waitFor(() => records().some((r) => r.sourceUrl === 'gnu/dashboard-details'), 'the audit record');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const record = records().find((r) => r.sourceUrl === 'gnu/dashboard-details');
+      webviewPanels.forEach((panel) => {
+        panel.webview.html = '';
+      });
+
+      await openDashboard()({ command: 'openEntry', id: record?.id });
+
+      const html = webviewPanels.find((panel) => panel.webview.html.length > 0)?.webview.html ?? '';
+      assert.ok(html.includes('<dt>Path</dt><dd>src/checksum.c</dd>'), html);
+      assert.ok(html.includes('href="https://github.com/gnu/dashboard-details/blob/abc123/src/checksum.c"'), html);
+      assert.ok(html.includes('<dt>Similarity</dt><dd>100 %</dd>'), html);
+      assert.ok(html.includes('dashboardDetailsRollingChecksum'), 'the pasted code');
     });
 
     it('applies schemaAI.similarityThreshold: a half-copied file is reported only under a low threshold', async () => {
@@ -685,6 +1060,64 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
         `the user is told what was found: ${JSON.stringify(state.shown)}`
       );
       assert.ok(!state.shown.some((m) => /no public GitHub source found/.test(m.message)));
+    });
+
+    it('the diagnostic covers the whole pasted range: lines 10-48, not the first character (acceptance bug 2)', async function () {
+      this.timeout(6000);
+      const document = '/work/whole-range.c';
+      const pasted = Array.from(
+        { length: 39 },
+        (_, i) => `  int wholeRangeStage${i} = computeWholeRangeStage${i}(inputBuffer${i}, outputBuffer${i});`
+      );
+      publish('gnu/whole-range', 'GPL-3.0', fileAround(pasted.join('\n')));
+      const text = `${pasted.join('\n')}\n`;
+      state.clipboard = text;
+
+      // VS Code reports a paste into an empty line as an insertion at an empty range.
+      const event = { document: { uri: fakeVsCode.Uri.file(document), languageId: 'c' }, contentChanges: [{ text, range: new Range(9, 0, 9, 0) }] };
+      documentListeners.forEach((listener) => listener(event));
+      await waitFor(() => diagnosticsOf(document).length === 1, 'the paste alert', 3000);
+
+      const [diagnostic] = diagnosticsOf(document) as unknown as Array<{ range: Range }>;
+      assert.deepStrictEqual(
+        { start: diagnostic.range.start, end: diagnostic.range.end },
+        { start: new Position(9, 0), end: new Position(47, pasted[38].length) }
+      );
+    });
+
+    it('one paste gives one diagnostic, one record and one warning (acceptance bug 4)', async function () {
+      this.timeout(6000);
+      const document = '/work/test2.c';
+      const code = codeNamed('onePaste');
+      // The same GPL file vendored in three repositories: still one source.
+      for (const repo of ['gnu/one-paste', 'vendor-a/one-paste', 'vendor-b/one-paste']) {
+        github.files.set(repo, { path: 'src/checksum.c', content: fileAround(code) });
+        github.licenses.set(repo, 'GPL-3.0');
+      }
+      github.searchResults = ['gnu/one-paste', 'vendor-a/one-paste', 'vendor-b/one-paste'];
+      state.clipboard = code;
+      const lines = code.split('\n');
+      const lastLine = lines.length - 1;
+      type StoredRecord = { filePath: string };
+      const recordsOf = () =>
+        ((workspaceState.get(HISTORY_STORAGE_KEY) as StoredRecord[] | undefined) ?? []).filter(
+          (record) => record.filePath === `file://${document}`
+        );
+      const fire = (text: string, range: Range) =>
+        documentListeners.forEach((listener) =>
+          listener({ document: { uri: fakeVsCode.Uri.file(document), languageId: 'c' }, contentChanges: [{ text, range }] })
+        );
+
+      // One paste: the insertion, the same event again, then the editor re-indenting the pasted lines.
+      fire(code, new Range(0, 0, 0, 0));
+      fire(code, new Range(0, 0, 0, 0));
+      fire(lines.map((line) => `  ${line}`).join('\n'), new Range(0, 0, lastLine, lines[lastLine].length));
+      await waitFor(() => diagnosticsOf(document).length > 0, 'the paste alert', 3000);
+      await new Promise((resolve) => setTimeout(resolve, 900));
+
+      assert.strictEqual(diagnosticsOf(document).length, 1, JSON.stringify(diagnosticsOf(document)));
+      assert.strictEqual(recordsOf().length, 1, 'one history record');
+      assert.strictEqual(state.shown.filter((m) => m.kind === 'warning').length, 1, JSON.stringify(state.shown));
     });
 
     it('alerts in every file the same code is pasted into, without searching again (review #83 B7)', async function () {

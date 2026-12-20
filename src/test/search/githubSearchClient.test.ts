@@ -347,6 +347,70 @@ describe('HU-07 / HU-08: GitHubSearchClient.fetchRepositoryLicense', () => {
     });
 });
 
+describe('GitHubSearchClient.fetchRepositoryInfo: license, fork flag and stars from /repos/{owner}/{repo} (acceptance bug 5)', () => {
+    const isRepo = (url: string) => /^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+$/.test(url);
+    const repo = (license: unknown, fork = false, stars = 0) => ok({ full_name: 'x/y', fork, stargazers_count: stars, license });
+
+    it('reads GET /repos/{full_name} with the GitHub headers and returns license, fork and stargazers_count', async () => {
+        const { requester, requests } = fakeRequester(
+            (url) => (isRepo(url) ? repo({ key: 'mit', name: 'MIT License', spdx_id: 'MIT' }, false, 65000) : undefined)
+        );
+
+        const info = await new GitHubSearchClient('tok', undefined, requester).fetchRepositoryInfo('expressjs/express');
+
+        assert.strictEqual(info.license.spdxId, 'MIT');
+        assert.strictEqual(info.fork, false);
+        assert.strictEqual(info.stargazersCount, 65000);
+        assert.strictEqual(requests.length, 1);
+        assert.strictEqual(requests[0].url, 'https://api.github.com/repos/expressjs/express');
+        assert.strictEqual(requests[0].headers.Authorization, 'Bearer tok');
+        assert.strictEqual(requests[0].headers['X-GitHub-Api-Version'], '2022-11-28');
+    });
+
+    it('reports a fork as a fork', async () => {
+        const { requester } = fakeRequester((url) => (isRepo(url) ? repo({ spdx_id: 'GPL-3.0' }, true, 90000) : undefined));
+        const info = await new GitHubSearchClient('t', undefined, requester).fetchRepositoryInfo('someone/express');
+        assert.strictEqual(info.fork, true);
+        assert.strictEqual(info.stargazersCount, 90000);
+        assert.strictEqual(info.license.spdxId, 'GPL-3.0');
+    });
+
+    it('keeps the NOASSERTION (Unknown) and null license (No license) handling', async () => {
+        const noAssertion = fakeRequester((url) => (isRepo(url) ? repo({ key: 'other', name: 'Other', spdx_id: 'NOASSERTION' }) : undefined));
+        const none = fakeRequester((url) => (isRepo(url) ? repo(null) : undefined));
+
+        const unknown = await new GitHubSearchClient('t', undefined, noAssertion.requester).fetchRepositoryInfo('a/b');
+        const unlicensed = await new GitHubSearchClient('t', undefined, none.requester).fetchRepositoryInfo('a/b');
+
+        assert.deepStrictEqual(unknown.license, { spdxId: UNKNOWN_LICENSE, name: UNKNOWN_LICENSE_LABEL });
+        assert.deepStrictEqual(unlicensed.license, { spdxId: NO_LICENSE, name: NO_LICENSE_LABEL });
+    });
+
+    it('caches the metadata per repository for the session (case-insensitive)', async () => {
+        const { requester, requests } = fakeRequester((url) => (isRepo(url) ? repo({ spdx_id: 'MIT' }) : undefined));
+        const client = new GitHubSearchClient('t', undefined, requester);
+
+        await client.fetchRepositoryInfo('acme/lib');
+        await client.fetchRepositoryInfo('ACME/Lib');
+        await client.fetchRepositoryInfo('acme/other');
+
+        assert.strictEqual(requests.length, 2);
+    });
+
+    it('does not cache failures and reports them as errors', async () => {
+        let fail = true;
+        const { requester, requests } = fakeRequester(
+            (url) => (isRepo(url) ? (fail ? status(502) : repo({ spdx_id: 'MIT' })) : undefined)
+        );
+        const client = new GitHubSearchClient('t', undefined, requester);
+
+        await assert.rejects(client.fetchRepositoryInfo('acme/lib'), GitHubApiError);
+        fail = false;
+        assert.strictEqual((await client.fetchRepositoryInfo('acme/lib')).license.spdxId, 'MIT');
+        assert.strictEqual(requests.length, 2);
+    });
+});
+
 describe('GitHubSearchClient: a 403 is a rate limit only when GitHub says so (review #82 A4)', () => {
     const forbidden = (headers: Record<string, string>, message = 'Resource not accessible'): HttpResponse => ({
         status: 403,

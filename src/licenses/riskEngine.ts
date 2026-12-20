@@ -29,6 +29,16 @@ export class RiskEngine {
     const restrictedLicenses = policy.restrictedLicenses.map(license => license.trim().toUpperCase());
     const allowedLicenses = policy.allowedLicenses.map(license => license.trim().toUpperCase());
 
+    // The project's own license comes first: code under it is always compatible, even when the
+    // same id is also in restrictedLicenses (e.g. a GPL-3.0 project with the default list).
+    if (sourceLicense === projectLicense) {
+      return {
+        riskLevel: 'low',
+        reason: `The detected license (${source.license}) is compatible with the project policy (${policy.projectLicense}).`,
+        legalNotice: LEGAL_NOTICE
+      };
+    }
+
     if (restrictedLicenses.includes(sourceLicense)) {
       return {
         riskLevel: 'high',
@@ -37,7 +47,7 @@ export class RiskEngine {
       };
     }
 
-    if (sourceLicense === projectLicense || allowedLicenses.includes(sourceLicense)) {
+    if (allowedLicenses.includes(sourceLicense)) {
       return {
         riskLevel: 'low',
         reason: `The detected license (${source.license}) is compatible with the project policy (${policy.projectLicense}).`,

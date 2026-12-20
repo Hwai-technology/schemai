@@ -1,4 +1,5 @@
 import type * as vscode from 'vscode';
+import { defaultRangeFactory, isDeleted, RangeFactory, shiftRange, TextChange } from '../alerts/rangeShift';
 import { rangesOverlap } from '../alerts/diagnosticsManager';
 import type { AlertInput, DiagnosticsManager } from '../alerts/diagnosticsManager';
 import type { HistoryStorage, IAuditRecord } from './historyStorage';
@@ -19,7 +20,8 @@ export class HistoryManager {
 
   constructor(
     private readonly storage: HistoryStorage,
-    private readonly alerts: AlertsPort
+    private readonly alerts: AlertsPort,
+    private readonly createRange: RangeFactory = defaultRangeFactory
   ) {}
 
   public onHistoryChanged(listener: () => void): vscode.Disposable {
@@ -54,12 +56,35 @@ export class HistoryManager {
       license: alert.license,
       riskLevel: alert.severity,
       reason: alert.reason,
-      reviewStatus: 'PENDING'
+      reviewStatus: 'PENDING',
+      similarity: alert.similarity,
+      sourcePath: alert.sourcePath,
+      sourceLink: alert.sourceUrl
     };
     await this.storage.add(record);
     this.activeAlerts.set(record.id, alert);
     this.notifyHistoryChanged();
     return record;
+  }
+
+  /**
+   * Moves the remembered alerts (shown and ignored) of a document with an
+   * edit, so releaseRange, redraws and restores use where the code is now.
+   */
+  public shiftRanges(uri: vscode.Uri, changes: readonly TextChange[]): void {
+    for (const alerts of [this.activeAlerts, this.ignoredAlerts]) {
+      for (const [id, alert] of alerts) {
+        if (alert.uri.toString() !== uri.toString()) {
+          continue;
+        }
+        const range = shiftRange(alert.range, changes, this.createRange);
+        if (range && isDeleted(range)) {
+          alerts.delete(id);
+        } else if (range) {
+          alerts.set(id, { ...alert, range });
+        }
+      }
+    }
   }
 
   public getRecords(): IAuditRecord[] {

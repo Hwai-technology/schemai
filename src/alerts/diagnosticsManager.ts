@@ -1,4 +1,5 @@
 import type * as vscode from 'vscode';
+import { defaultRangeFactory, isDeleted, RangeFactory, shiftRange, TextChange } from './rangeShift';
 import type { RiskSeverity } from '../types';
 
 // AlertInput will be mapped from RiskAssessment once COORD adds the shared types to src/types.ts.
@@ -12,6 +13,8 @@ export interface AlertInput {
   sourceUrl?: string;
   /** Similarity with the source, from 0 to 1. */
   similarity?: number;
+  /** Path of the matched file in sourceRepo; none for a license found in a header. */
+  sourcePath?: string;
 }
 
 export interface DiagnosticPort {
@@ -62,6 +65,15 @@ export const rangesOverlap = (a: vscode.Range, b: vscode.Range): boolean =>
   (samePosition(a.start, b.start) && samePosition(a.end, b.end)) ||
   (isBefore(a.start, b.end) && isBefore(b.start, a.end));
 
+/** Same document, same range, same source and license: the same alert (ranges without positions never match). */
+const sameAlert = (a: AlertInput, b: AlertInput): boolean =>
+  Boolean(a.range?.start && a.range?.end && b.range?.start && b.range?.end) &&
+  a.uri.toString() === b.uri.toString() &&
+  samePosition(a.range.start, b.range.start) &&
+  samePosition(a.range.end, b.range.end) &&
+  a.sourceRepo === b.sourceRepo &&
+  a.license === b.license;
+
 const buildMessage = (alert: AlertInput): string =>
   `[SchemAI] ${alert.severity.toUpperCase()}: ${alert.reason}` +
   ` — License: ${alert.license} — Source: ${alert.sourceRepo}`;
@@ -75,7 +87,11 @@ export class DiagnosticsManager implements AlertLookup {
   /** Reported alerts by document (uri.toString()), so quick fixes can read their data. */
   private readonly alertsByDocument = new Map<string, AlertInput[]>();
 
-  constructor(collection: DiagnosticPort, build: DiagnosticBuilder) {
+  constructor(
+    collection: DiagnosticPort,
+    build: DiagnosticBuilder,
+    private readonly createRange: RangeFactory = defaultRangeFactory
+  ) {
     this.collection = collection;
     this.build = build;
   }
@@ -100,11 +116,40 @@ export class DiagnosticsManager implements AlertLookup {
       return;
     }
 
-    const existing = this.collection.get(alert.uri) ?? [];
-    this.collection.set(alert.uri, [...existing, this.build(alert.range, buildMessage(alert), severity)]);
+    // The same alert reported again (the same code analysed again, a restore while it is shown)
+    // replaces the one shown: one alert never gives two diagnostics.
+    const alerts = [...this.getAlerts(alert.uri).filter((shown) => !sameAlert(shown, alert)), alert];
+    this.alertsByDocument.set(alert.uri.toString(), alerts);
+    this.collection.set(
+      alert.uri,
+      alerts.map((shown) => this.build(shown.range, buildMessage(shown), SEVERITY_BY_RISK[shown.severity] as number))
+    );
+  }
 
-    const key = alert.uri.toString();
-    this.alertsByDocument.set(key, [...(this.alertsByDocument.get(key) ?? []), alert]);
+  /**
+   * Moves the alerts of a document with an edit (lines inserted or removed
+   * above them), so later overlap checks (clearRange) use where the code is
+   * now. VS Code moves the drawn diagnostics itself; they are set again with
+   * the new ranges so both agree.
+   */
+  public shiftRanges(uri: vscode.Uri, changes: readonly TextChange[]): boolean {
+    let moved = false;
+    const alerts = this.getAlerts(uri).flatMap((alert) => {
+      const range = shiftRange(alert.range, changes, this.createRange);
+      if (!range) {
+        return alert;
+      }
+      moved = true;
+      return isDeleted(range) ? [] : { ...alert, range };
+    });
+    if (moved) {
+      this.alertsByDocument.set(uri.toString(), alerts);
+      this.collection.set(
+        uri,
+        alerts.map((alert) => this.build(alert.range, buildMessage(alert), SEVERITY_BY_RISK[alert.severity] as number))
+      );
+    }
+    return moved;
   }
 
   /** Matches by position: VS Code passes quick fixes a copy of the diagnostic range. */

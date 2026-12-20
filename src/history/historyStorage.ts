@@ -13,6 +13,12 @@ export interface IAuditRecord {
   riskLevel: string;
   reason: string;
   reviewStatus: ReviewStatus;
+  /** Similarity with the source, from 0 to 1 (absent in older records). */
+  similarity?: number;
+  /** Path of the matched file in the source repository; none for a license found in a header. */
+  sourcePath?: string;
+  /** Link to the source (the matched file on GitHub, or the license text for a header). */
+  sourceLink?: string;
 }
 
 /** The part of `vscode.Memento` (`context.workspaceState`) used here, so tests can inject a fake. */

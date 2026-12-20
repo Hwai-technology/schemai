@@ -244,3 +244,102 @@ describe('DiagnosticsManager: per-range clearing (HU-07 pipeline)', () => {
     assert.strictEqual(diagnosticsFor(port, doc).length, 0);
   });
 });
+
+describe('DiagnosticsManager: one diagnostic per alert (acceptance bug 4)', () => {
+  const range = (): vscode.Range =>
+    ({ start: { line: 0, character: 0 }, end: { line: 38, character: 1 } } as unknown as vscode.Range);
+
+  it('reporting the same alert again (same range, source and license) replaces it instead of adding another', () => {
+    const port = new FakeDiagnosticPort();
+    const manager = new DiagnosticsManager(port, fakeBuilder);
+    const first = alert('high', { range: range() });
+
+    manager.report(first);
+    manager.report(alert('high', { range: range() }));
+    manager.report(alert('high', { range: range(), reason: 'reworded' }));
+
+    const diagnostics = diagnosticsFor(port, first.uri);
+    assert.strictEqual(diagnostics.length, 1, JSON.stringify(diagnostics));
+    assert.ok(diagnostics[0].message.includes('reworded'), 'the latest report wins');
+    assert.strictEqual(manager.getAlerts(first.uri).length, 1);
+  });
+
+  it('still keeps alerts of other ranges or other sources', () => {
+    const port = new FakeDiagnosticPort();
+    const manager = new DiagnosticsManager(port, fakeBuilder);
+    const first = alert('high', { range: range() });
+
+    manager.report(first);
+    manager.report(alert('high', { range: linesRange(50, 60) }));
+    manager.report(alert('high', { range: range(), sourceRepo: 'other/source' }));
+
+    assert.strictEqual(diagnosticsFor(port, first.uri).length, 3);
+  });
+});
+
+describe('DiagnosticsManager: alerts follow the lines they cover (review #85, Malyus20)', () => {
+  const at = (line: number, character: number) => ({ line, character });
+  const range = (sl: number, sc: number, el: number, ec: number): vscode.Range =>
+    ({ start: at(sl, sc), end: at(el, ec) } as unknown as vscode.Range);
+  const change = (r: vscode.Range, text: string) => ({ range: r, text });
+  const positions = (a: AlertInput) => [a.range.start.line, a.range.start.character, a.range.end.line, a.range.end.character];
+
+  const setup = () => {
+    const port = new FakeDiagnosticPort();
+    const manager = new DiagnosticsManager(port, fakeBuilder);
+    const input = alert('high', { range: range(9, 0, 14, 1) });
+    manager.report(input);
+    return { port, manager, uri: input.uri };
+  };
+
+  it('moves an alert down when lines are inserted above it, in the alerts and in Problems', () => {
+    const { port, manager, uri } = setup();
+
+    manager.shiftRanges(uri, [change(range(5, 0, 5, 0), 'a\nb\nc\nd\ne\nf\n')]);
+
+    assert.deepStrictEqual(positions(manager.getAlerts(uri)[0]), [15, 0, 20, 1]);
+    const [diagnostic] = diagnosticsFor(port, uri);
+    assert.deepStrictEqual([diagnostic.range.start.line, diagnostic.range.end.line], [15, 20]);
+  });
+
+  it('moves an alert up when lines above it are deleted', () => {
+    const { manager, uri } = setup();
+
+    manager.shiftRanges(uri, [change(range(2, 0, 5, 0), '')]);
+
+    assert.deepStrictEqual(positions(manager.getAlerts(uri)[0]), [6, 0, 11, 1]);
+  });
+
+  it('does not move an alert for edits below it or on other documents', () => {
+    const { manager, uri } = setup();
+
+    manager.shiftRanges(uri, [change(range(30, 0, 30, 0), 'x\ny\n')]);
+    manager.shiftRanges(fakeUri('file:///other.ts'), [change(range(0, 0, 0, 0), 'x\ny\n')]);
+
+    assert.deepStrictEqual(positions(manager.getAlerts(uri)[0]), [9, 0, 14, 1]);
+  });
+
+  it('applies several changes of one event, each given in the coordinates before the event', () => {
+    const { manager, uri } = setup();
+
+    manager.shiftRanges(uri, [change(range(1, 0, 1, 0), 'x\n'), change(range(3, 0, 5, 0), '')]);
+
+    assert.deepStrictEqual(positions(manager.getAlerts(uri)[0]), [8, 0, 13, 1]);
+  });
+});
+
+describe('DiagnosticsManager: an alert whose code is deleted is removed (review #85 round 2, Malyus20)', () => {
+  it('removes an alert left with an empty range, from the alerts and from Problems', () => {
+    const port = new FakeDiagnosticPort();
+    const manager = new DiagnosticsManager(port, fakeBuilder);
+    const input = alert('high', { range: { start: { line: 9, character: 0 }, end: { line: 14, character: 1 } } as any });
+    const kept = alert('high', { range: linesRange(30, 32), sourceRepo: 'other/source' });
+    manager.report(input);
+    manager.report(kept);
+
+    manager.shiftRanges(input.uri, [{ range: { start: { line: 9, character: 0 }, end: { line: 14, character: 1 } } as any, text: '' }]);
+
+    assert.deepStrictEqual(manager.getAlerts(input.uri).map((a) => a.sourceRepo), ['other/source']);
+    assert.strictEqual(diagnosticsFor(port, input.uri).length, 1);
+  });
+});

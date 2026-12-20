@@ -1,4 +1,5 @@
 import type * as vscode from 'vscode';
+import type { IAuditRecord } from '../history/historyStorage';
 import type { CodeFragment, RiskAssessment } from '../types';
 
 /** The part of `vscode.WebviewPanel` used here, so tests can inject a fake. */
@@ -45,12 +46,43 @@ function httpUrl(url: string): string | undefined {
   }
 }
 
-export function renderRiskCardHtml(assessment: RiskAssessment, fragment: CodeFragment): string {
+/** The pasted code a card shows; none when it is no longer available. */
+export type RiskCardCode = Pick<CodeFragment, 'text'> | undefined;
+
+/**
+ * The card of an audit record (Dashboard "Details"). Records keep no code, and
+ * older records have no similarity, file path or link: what is
+ * missing is left out of the card (similarity NaN, path '').
+ */
+export function riskCardFromRecord(record: IAuditRecord): RiskAssessment {
+  return {
+    severity: record.riskLevel as RiskAssessment['severity'],
+    reason: record.reason,
+    license: { spdxId: record.license || 'UNKNOWN' },
+    match: {
+      repository: record.sourceUrl ?? '',
+      url: record.sourceLink ?? '',
+      path: record.sourcePath ?? '',
+      similarity: record.similarity ?? Number.NaN
+    }
+  };
+}
+
+export function renderRiskCardHtml(assessment: RiskAssessment, fragment: RiskCardCode): string {
   const { license, match } = assessment;
   const repository = escapeHtml(match.repository);
   const url = httpUrl(match.url);
   const source = url ? `<a href="${escapeHtml(url)}">${repository}</a>` : repository;
   const licenseName = license.name ? ` (${escapeHtml(license.name)})` : '';
+  // A license found in a header has no file in a repository: no Path row rather than an empty one.
+  const pathRow = match.path ? `    <dt>Path</dt><dd>${escapeHtml(match.path)}</dd>\n` : '';
+  // Older audit records have no similarity, and none of them keeps the code.
+  const similarityRow = Number.isFinite(match.similarity)
+    ? `    <dt>Similarity</dt><dd>${Math.round(match.similarity * 100)} %</dd>\n`
+    : '';
+  const codeSection = fragment
+    ? `\n  <h3>Pasted code</h3>\n  <pre><code>${escapeHtml(fragment.text)}</code></pre>`
+    : '';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -69,12 +101,8 @@ export function renderRiskCardHtml(assessment: RiskAssessment, fragment: CodeFra
   <dl>
     <dt>License</dt><dd>${escapeHtml(license.spdxId)}${licenseName}</dd>
     <dt>Source</dt><dd>${source}</dd>
-    <dt>Path</dt><dd>${escapeHtml(match.path)}</dd>
-    <dt>Similarity</dt><dd>${Math.round(match.similarity * 100)} %</dd>
-    <dt>Reason</dt><dd>${escapeHtml(assessment.reason)}</dd>
-  </dl>
-  <h3>Pasted code</h3>
-  <pre><code>${escapeHtml(fragment.text)}</code></pre>
+${pathRow}${similarityRow}    <dt>Reason</dt><dd>${escapeHtml(assessment.reason)}</dd>
+  </dl>${codeSection}
 </body>
 </html>`;
 }
@@ -100,7 +128,7 @@ export class RiskCardPanel {
     return new RiskCardPanel(vs.window);
   }
 
-  public show(assessment: RiskAssessment, fragment: CodeFragment): void {
+  public show(assessment: RiskAssessment, fragment: RiskCardCode): void {
     const title = `SchemAI: ${assessment.license.spdxId} risk`;
     if (this.panel) {
       this.panel.reveal(this.column);

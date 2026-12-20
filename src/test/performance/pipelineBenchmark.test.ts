@@ -46,6 +46,10 @@ const respond = (url: string): HttpResponse => {
     const body = contents[1] === '0' ? COPIED_FILE : FRAGMENT.split('\n').slice(0, 3).join('\n');
     return { status: 200, headers: {}, body };
   }
+  if (/\/repos\/org\d\/telemetry$/.test(url)) {
+    const body = { fork: false, stargazers_count: 12, license: { spdx_id: 'GPL-3.0', name: 'GNU GPL v3' } };
+    return { status: 200, headers: {}, body: JSON.stringify(body) };
+  }
   if (url.endsWith('/license')) {
     return { status: 200, headers: {}, body: JSON.stringify({ license: { spdx_id: 'GPL-3.0', name: 'GNU GPL v3' } }) };
   }
@@ -87,7 +91,7 @@ describe('QA T3 / HU-07: search pipeline performance benchmark', function () {
     assert.strictEqual(outcome.findings[0].sourceRepo, 'org0/telemetry');
     assert.strictEqual(outcome.findings[0].severity, 'high');
     assert.strictEqual(outcome.findings[0].similarity, 1);
-    // 1 search + 5 content downloads + 1 license lookup.
+    // 1 search + 5 content downloads + 1 repository lookup (license, fork, stars).
     assert.strictEqual(requests, 7);
     assert.ok(
       elapsedMs < LATENCY_MS * 6,

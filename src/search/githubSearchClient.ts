@@ -2,7 +2,7 @@ import { LicenseDetector, NO_LICENSE_LABEL, UNKNOWN_LICENSE_LABEL } from '../lic
 import { AuthenticationError, GitHubApiError, NetworkError, RateLimitError } from '../network/errors';
 import type { HttpRequester, HttpResponse } from '../network/httpRequester';
 import { RateLimitHandler } from '../network/rateLimitHandler';
-import { LicenseInfo, NO_LICENSE, SourceMatch, UNKNOWN_LICENSE } from '../types';
+import { LicenseInfo, NO_LICENSE, RepositoryInfo, SourceMatch, UNKNOWN_LICENSE } from '../types';
 import { buildSearchQuery } from './searchQuery';
 import type { SearchCandidateContent } from './similarity';
 
@@ -41,6 +41,23 @@ const refOf = (itemUrl: string | undefined): string | undefined => {
     }
 };
 
+/**
+ * The license of a GitHub API answer: none (null) is NO_LICENSE; one GitHub
+ * could not identify (NOASSERTION or no SPDX id) is UNKNOWN_LICENSE.
+ */
+const toLicenseInfo = (license: { name?: string; spdx_id?: string | null } | null | undefined): LicenseInfo => {
+    if (license && (!license.spdx_id || license.spdx_id === 'NOASSERTION')) {
+        // The repository has a license, GitHub just could not tell which one.
+        return { spdxId: UNKNOWN_LICENSE, name: UNKNOWN_LICENSE_LABEL };
+    }
+    const parsed = LicenseDetector.parseRepoMetadataLicense({
+        license: license ? { name: license.name, spdx_id: license.spdx_id ?? undefined } : null
+    });
+    return parsed.spdxId === NO_LICENSE
+        ? { spdxId: NO_LICENSE, name: NO_LICENSE_LABEL }
+        : { spdxId: parsed.spdxId, name: parsed.licenseName };
+};
+
 const rateLimits = new RateLimitHandler();
 
 /**
@@ -56,6 +73,8 @@ const isRateLimitResponse = (response: HttpResponse): boolean =>
 export class GitHubSearchClient {
     /** License per repository (lower-case full name), kept for the whole session. */
     private readonly licenseCache = new Map<string, Promise<LicenseInfo>>();
+    /** Metadata per repository (lower-case full name), kept for the whole session. */
+    private readonly repositoryCache = new Map<string, Promise<RepositoryInfo>>();
 
     constructor(
         private readonly token: string | TokenProvider,
@@ -129,6 +148,42 @@ export class GitHubSearchClient {
         return pending;
     }
 
+    /**
+     * License, fork flag and stars of a repository from `GET /repos/{full_name}`,
+     * used to tell the original of some code from the repositories that vendored
+     * it. The license follows the same rules as fetchRepositoryLicense. Cached
+     * per repository for the session; failures are not cached.
+     */
+    public fetchRepositoryInfo(fullName: string): Promise<RepositoryInfo> {
+        const key = fullName.toLowerCase();
+        const cached = this.repositoryCache.get(key);
+        if (cached) {
+            return cached;
+        }
+
+        const pending = this.requestRepositoryInfo(fullName);
+        this.repositoryCache.set(key, pending);
+        pending.catch(() => this.repositoryCache.delete(key));
+        return pending;
+    }
+
+    private async requestRepositoryInfo(fullName: string): Promise<RepositoryInfo> {
+        const token = await this.requireToken();
+        const response = await this.get(`${GITHUB_API}/repos/${encodePath(fullName)}`, token, 'application/vnd.github+json');
+        this.throwOnError(response);
+
+        const body = this.parseJson(response) as {
+            fork?: unknown;
+            stargazers_count?: unknown;
+            license?: { name?: string; spdx_id?: string | null } | null;
+        };
+        return {
+            license: toLicenseInfo(body.license),
+            fork: body.fork === true,
+            stargazersCount: typeof body.stargazers_count === 'number' ? body.stargazers_count : 0
+        };
+    }
+
     private async requestRepositoryLicense(fullName: string): Promise<LicenseInfo> {
         const token = await this.requireToken();
         const response = await this.get(
@@ -143,16 +198,7 @@ export class GitHubSearchClient {
         this.throwOnError(response);
 
         const body = this.parseJson(response) as { license?: { name?: string; spdx_id?: string | null } | null };
-        if (body.license && (!body.license.spdx_id || body.license.spdx_id === 'NOASSERTION')) {
-            // The repository has a license, GitHub just could not tell which one.
-            return { spdxId: UNKNOWN_LICENSE, name: UNKNOWN_LICENSE_LABEL };
-        }
-        const parsed = LicenseDetector.parseRepoMetadataLicense({
-            license: body.license ? { name: body.license.name, spdx_id: body.license.spdx_id ?? undefined } : null
-        });
-        return parsed.spdxId === NO_LICENSE
-            ? { spdxId: NO_LICENSE, name: NO_LICENSE_LABEL }
-            : { spdxId: parsed.spdxId, name: parsed.licenseName };
+        return toLicenseInfo(body.license);
     }
 
     private async downloadCandidate(item: CodeSearchItem, token: string): Promise<SearchCandidateContent | undefined> {

@@ -2,7 +2,7 @@ import type * as vscode from 'vscode';
 import { register as registerDiagnosticsManager, AlertInput } from './alerts/diagnosticsManager';
 import { register as registerEditorDecorator } from './alerts/editorDecorator';
 import { register as registerHoverProvider } from './alerts/hoverProvider';
-import { register as registerRiskCardPanel } from './alerts/riskCardPanel';
+import { register as registerRiskCardPanel, riskCardFromRecord } from './alerts/riskCardPanel';
 import { registerAnalysisCommands } from './analysis/commands';
 import { AnalysisQueue, createPasteAnalysisHandler, DO_NOT_CACHE, QueuedAnalysisItem } from './analysis/analysisQueue';
 import { CodeAnalyzer } from './analysis/codeAnalyzer';
@@ -30,6 +30,12 @@ import { TokenStore } from './security/tokens';
 import type { RiskSeverity } from './types';
 import { HistoryTreeProvider } from './views/historyTreeProvider';
 import { SchemAISidebarViewProvider } from './views/sidebarViewProvider';
+
+/** The version in the extension's package.json, read at runtime; undefined when VS Code does not give it. */
+function extensionVersion(context: vscode.ExtensionContext): string | undefined {
+  const version: unknown = (context as Partial<vscode.ExtensionContext>).extension?.packageJSON?.version;
+  return typeof version === 'string' && version.length > 0 ? version : undefined;
+}
 
 /**
  * Extension entry point activated when VS Code starts up.
@@ -109,7 +115,13 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
       historyManager,
       llmService,
       context.extensionUri,
-      explainRecord
+      explainRecord,
+      (record) => {
+        // The code is kept in memory only: an older record gets its card without it.
+        const code = analysedCode.get(record.id);
+        riskCardPanel.show(riskCardFromRecord(record), code ? { text: code } : undefined);
+      },
+      extensionVersion(context)
     );
     context.subscriptions.push(
       vs.window.registerWebviewViewProvider(SchemAISidebarViewProvider.viewType, sidebarProvider)
@@ -376,16 +388,11 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
             match: {
               repository: alert.sourceRepo,
               url: alert.sourceUrl ?? '',
-              path: '',
+              path: alert.sourcePath ?? '',
               similarity: alert.similarity ?? 0
             }
           },
-          {
-            text: item.text,
-            languageId: item.languageId || 'plaintext',
-            uri: alert.uri,
-            range: alert.range
-          }
+          { text: item.text }
         );
       } else if (selection === '🛡️ Ignore Alert') {
         await historyManager.markFalsePositive(recordId);
@@ -528,10 +535,28 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
     return SettingsManager.isAutoAnalyzeEnabled(cfg);
   };
 
+  // Alerts follow their code: lines inserted or removed above an alert move it, so a later
+  // paste or analysis compares against where the code is now. Registered before the paste
+  // monitor, so a paste is placed after the alerts below it have moved.
+  if (typeof vs.workspace?.onDidChangeTextDocument === 'function') {
+    context.subscriptions.push(
+      vs.workspace.onDidChangeTextDocument((event) => {
+        if (event.contentChanges.length === 0) {
+          return;
+        }
+        historyManager.shiftRanges(event.document.uri, event.contentChanges);
+        if (diagnosticsManager.shiftRanges(event.document.uri, event.contentChanges)) {
+          refreshAlertViews(event.document.uri);
+        }
+      })
+    );
+  }
+
   const pasteMonitor = new PasteMonitor(
     vs.env.clipboard,
     pasteHandler,
-    isAutoAnalyze
+    isAutoAnalyze,
+    (startLine, startCharacter, endLine, endCharacter) => new vs.Range(startLine, startCharacter, endLine, endCharacter)
   );
   pasteMonitor.register(context, vs.workspace);
 
