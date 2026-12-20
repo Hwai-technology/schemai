@@ -143,7 +143,10 @@ interface RankedMatch {
   readonly info?: RepositoryInfo;
 }
 
-/** Canonical first: non-fork, then most stars, then most similar. */
+/** Matches at most this far below the best similarity count as a tie (copies of the same code). */
+export const SIMILARITY_TIE = 0.02;
+
+/** Among tied matches: non-fork first, then most stars, then most similar. */
 const compareCanonical = (a: Required<RankedMatch>, b: Required<RankedMatch>): number =>
   Number(a.info.fork) - Number(b.info.fork) ||
   b.info.stargazersCount - a.info.stargazersCount ||
@@ -151,16 +154,25 @@ const compareCanonical = (a: Required<RankedMatch>, b: Required<RankedMatch>): n
 
 /**
  * Orders matches (given most similar first) so the canonical origin of the
- * code comes first: a repository that vendors or forks code usually has the
- * same similarity as the original, but the original is not a fork and has
- * more stars. Matches without metadata keep their place (similarity order);
- * only the matches with metadata are reordered among themselves.
+ * code comes first. Similarity decides: a less similar match never wins on
+ * stars or fork status, or a popular repository with a similar file would
+ * hide the real (e.g. GPL) source. Only matches within SIMILARITY_TIE of the
+ * best one are copies of the same code; among them, a repository that
+ * vendors or forks the code loses to the original (not a fork, more stars).
+ * Tied matches without metadata keep their place; only those with metadata
+ * are reordered among themselves.
  */
 const canonicalOrder = (matches: readonly RankedMatch[]): RankedMatch[] => {
-  const withInfo = matches.filter((ranked): ranked is Required<RankedMatch> => ranked.info !== undefined);
+  if (matches.length === 0) {
+    return [];
+  }
+  const best = matches[0].match.similarity;
+  const tiedCount = matches.filter((ranked) => ranked.match.similarity >= best - SIMILARITY_TIE).length;
+  const tied = matches.slice(0, tiedCount);
+  const withInfo = tied.filter((ranked): ranked is Required<RankedMatch> => ranked.info !== undefined);
   const sorted = [...withInfo].sort(compareCanonical);
   let next = 0;
-  return matches.map((ranked) => (ranked.info ? sorted[next++] : ranked));
+  return [...tied.map((ranked) => (ranked.info ? sorted[next++] : ranked)), ...matches.slice(tiedCount)];
 };
 
 /** Errors after which asking GitHub about other repositories cannot help. */
@@ -173,8 +185,8 @@ const stopsTheAnalysis = (error: unknown): boolean =>
  * 2. an embedded license header -> reported as is, without network calls;
  * 3. fewer than 8 distinctive identifiers, or no query can be built -> not checked;
  * 4. otherwise GitHub code search -> similarity of each candidate file ->
- *    canonical source among the matches above the threshold (see
- *    canonicalOrder) -> its license -> risk for the user's policy. One
+ *    canonical source: the most similar match above the threshold, fork
+ *    status and stars only breaking near ties (see canonicalOrder) -> its license -> risk for the user's policy. One
  *    fragment gives at most one finding: copies of the same code in other
  *    repositories are not separate sources.
  *
