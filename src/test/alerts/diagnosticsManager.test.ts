@@ -276,3 +276,54 @@ describe('DiagnosticsManager: one diagnostic per alert (acceptance bug 4)', () =
     assert.strictEqual(diagnosticsFor(port, first.uri).length, 3);
   });
 });
+
+describe('DiagnosticsManager: alerts follow the lines they cover (review #85, Malyus20)', () => {
+  const at = (line: number, character: number) => ({ line, character });
+  const range = (sl: number, sc: number, el: number, ec: number): vscode.Range =>
+    ({ start: at(sl, sc), end: at(el, ec) } as unknown as vscode.Range);
+  const change = (r: vscode.Range, text: string) => ({ range: r, text });
+  const positions = (a: AlertInput) => [a.range.start.line, a.range.start.character, a.range.end.line, a.range.end.character];
+
+  const setup = () => {
+    const port = new FakeDiagnosticPort();
+    const manager = new DiagnosticsManager(port, fakeBuilder);
+    const input = alert('high', { range: range(9, 0, 14, 1) });
+    manager.report(input);
+    return { port, manager, uri: input.uri };
+  };
+
+  it('moves an alert down when lines are inserted above it, in the alerts and in Problems', () => {
+    const { port, manager, uri } = setup();
+
+    manager.shiftRanges(uri, [change(range(5, 0, 5, 0), 'a\nb\nc\nd\ne\nf\n')]);
+
+    assert.deepStrictEqual(positions(manager.getAlerts(uri)[0]), [15, 0, 20, 1]);
+    const [diagnostic] = diagnosticsFor(port, uri);
+    assert.deepStrictEqual([diagnostic.range.start.line, diagnostic.range.end.line], [15, 20]);
+  });
+
+  it('moves an alert up when lines above it are deleted', () => {
+    const { manager, uri } = setup();
+
+    manager.shiftRanges(uri, [change(range(2, 0, 5, 0), '')]);
+
+    assert.deepStrictEqual(positions(manager.getAlerts(uri)[0]), [6, 0, 11, 1]);
+  });
+
+  it('does not move an alert for edits below it or on other documents', () => {
+    const { manager, uri } = setup();
+
+    manager.shiftRanges(uri, [change(range(30, 0, 30, 0), 'x\ny\n')]);
+    manager.shiftRanges(fakeUri('file:///other.ts'), [change(range(0, 0, 0, 0), 'x\ny\n')]);
+
+    assert.deepStrictEqual(positions(manager.getAlerts(uri)[0]), [9, 0, 14, 1]);
+  });
+
+  it('applies several changes of one event, each given in the coordinates before the event', () => {
+    const { manager, uri } = setup();
+
+    manager.shiftRanges(uri, [change(range(1, 0, 1, 0), 'x\n'), change(range(3, 0, 5, 0), '')]);
+
+    assert.deepStrictEqual(positions(manager.getAlerts(uri)[0]), [8, 0, 13, 1]);
+  });
+});

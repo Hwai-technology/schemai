@@ -1,4 +1,5 @@
 import type * as vscode from 'vscode';
+import type { TextChange } from './rangeShift';
 import type { RiskSeverity } from '../types';
 
 // AlertInput will be mapped from RiskAssessment once COORD adds the shared types to src/types.ts.
@@ -119,6 +120,10 @@ export class DiagnosticsManager implements AlertLookup {
       alert.uri,
       alerts.map((shown) => this.build(shown.range, buildMessage(shown), SEVERITY_BY_RISK[shown.severity] as number))
     );
+  }
+
+  public shiftRanges(_uri: vscode.Uri, _changes: readonly TextChange[]): void {
+    // not implemented yet
   }
 
   /** Matches by position: VS Code passes quick fixes a copy of the diagnostic range. */

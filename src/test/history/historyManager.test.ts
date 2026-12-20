@@ -340,3 +340,28 @@ describe('HistoryManager: a record keeps what its risk card shows (acceptance bu
     assert.ok(!JSON.stringify(stored).includes('copied code text'), 'the audit history never stores code');
   });
 });
+
+describe('HistoryManager: remembered alerts follow the lines they cover (review #85, Malyus20)', () => {
+  it('shifts its alerts, so a paste above an alert does not release it', async () => {
+    const ctx = setup();
+    const input: AlertInput = { ...alert('high', 9, 'GPL at line 10'), range: { start: { line: 9, character: 0 }, end: { line: 14, character: 1 } } as any };
+    const record = await reportAndRecord(ctx, input);
+
+    // Six lines pasted at line 6: the GPL code moves to lines 16-21.
+    const pasted = { start: { line: 5, character: 0 }, end: { line: 5, character: 0 } } as any;
+    ctx.history.shiftRanges(input.uri, [{ range: pasted, text: 'a\nb\nc\nd\ne\nf\n' }]);
+    ctx.history.releaseRange(input.uri, { start: { line: 5, character: 0 }, end: { line: 10, character: 1 } } as any);
+
+    assert.deepStrictEqual(ctx.history.activeRecordIdsAt(input.uri, { start: { line: 15, character: 0 }, end: { line: 20, character: 1 } } as any), [record.id]);
+  });
+
+  it('moves an alert up when lines above it are deleted', async () => {
+    const ctx = setup();
+    const input: AlertInput = { ...alert('high', 9, 'GPL at line 10'), range: { start: { line: 9, character: 0 }, end: { line: 14, character: 1 } } as any };
+    const record = await reportAndRecord(ctx, input);
+
+    ctx.history.shiftRanges(input.uri, [{ range: { start: { line: 2, character: 0 }, end: { line: 5, character: 0 } } as any, text: '' }]);
+
+    assert.deepStrictEqual(ctx.history.activeRecordIdsAt(input.uri, { start: { line: 6, character: 0 }, end: { line: 11, character: 1 } } as any), [record.id]);
+  });
+});

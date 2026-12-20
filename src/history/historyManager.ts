@@ -1,4 +1,5 @@
 import type * as vscode from 'vscode';
+import type { TextChange } from '../alerts/rangeShift';
 import { rangesOverlap } from '../alerts/diagnosticsManager';
 import type { AlertInput, DiagnosticsManager } from '../alerts/diagnosticsManager';
 import type { HistoryStorage, IAuditRecord } from './historyStorage';
@@ -63,6 +64,10 @@ export class HistoryManager {
     this.activeAlerts.set(record.id, alert);
     this.notifyHistoryChanged();
     return record;
+  }
+
+  public shiftRanges(_uri: vscode.Uri, _changes: readonly TextChange[]): void {
+    // not implemented yet
   }
 
   public getRecords(): IAuditRecord[] {

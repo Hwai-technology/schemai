@@ -498,6 +498,46 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
     );
   });
 
+  describe('alerts follow their lines when code is added or removed above them (review #85, Malyus20)', () => {
+    const fire = (document: string, text: string, range: Range) =>
+      documentListeners.forEach((listener) =>
+        listener({ document: { uri: fakeVsCode.Uri.file(document), languageId: 'c' }, contentChanges: [{ text, range }] })
+      );
+    const diagnosticsAt = (document: string) =>
+      (state.diagnostics.get(`file://${document}`) ?? []) as unknown as Array<{ range: Range; message: string }>;
+
+    it('pasting MIT-header code at line 6 keeps the GPL alert of the code pasted at line 10', async function () {
+      this.timeout(5000);
+      const document = '/work/paste-above.c';
+      state.clipboard = GPL_CODE;
+      fire(document, GPL_CODE, new Range(9, 0, 9, 0));
+      await waitFor(() => diagnosticsAt(document).length === 1, 'the GPL alert', 3000);
+
+      state.clipboard = MIT_CODE;
+      fire(document, MIT_CODE, new Range(5, 0, 5, 0));
+      await new Promise((resolve) => setTimeout(resolve, 900));
+
+      const diagnostics = diagnosticsAt(document);
+      assert.strictEqual(diagnostics.length, 1, 'the GPL code is still in the file');
+      assert.ok(diagnostics[0].message.includes('GPL-3.0'), diagnostics[0].message);
+      assert.strictEqual(diagnostics[0].range.start.line, 9 + MIT_CODE.split('\n').length, 'moved below the MIT code');
+    });
+
+    it('deleting lines above an alert moves it up', async function () {
+      this.timeout(5000);
+      const document = '/work/delete-above.c';
+      state.clipboard = GPL_CODE;
+      fire(document, GPL_CODE, new Range(9, 0, 9, 0));
+      await waitFor(() => diagnosticsAt(document).length === 1, 'the GPL alert', 3000);
+
+      fire(document, '', new Range(2, 0, 5, 0));
+
+      const [diagnostic] = diagnosticsAt(document);
+      assert.strictEqual(diagnostic.range.start.line, 6);
+      assert.strictEqual(diagnostic.range.end.line, 6 + GPL_CODE.split('\n').length - 1);
+    });
+  });
+
   it('uses schemaAI.restrictedLicenses from the settings instead of a hard-coded list', async () => {
     // MIT is in no default list; the project is not MIT (its own license is always compatible, bug 8).
     state.config = { projectLicense: 'Apache-2.0', restrictedLicenses: ['MIT'] };
