@@ -51,6 +51,8 @@ export function renderRiskCardHtml(assessment: RiskAssessment, fragment: CodeFra
   const url = httpUrl(match.url);
   const source = url ? `<a href="${escapeHtml(url)}">${repository}</a>` : repository;
   const licenseName = license.name ? ` (${escapeHtml(license.name)})` : '';
+  // A license found in a header has no file in a repository: no Path row rather than an empty one.
+  const pathRow = match.path ? `    <dt>Path</dt><dd>${escapeHtml(match.path)}</dd>\n` : '';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -69,8 +71,7 @@ export function renderRiskCardHtml(assessment: RiskAssessment, fragment: CodeFra
   <dl>
     <dt>License</dt><dd>${escapeHtml(license.spdxId)}${licenseName}</dd>
     <dt>Source</dt><dd>${source}</dd>
-    <dt>Path</dt><dd>${escapeHtml(match.path)}</dd>
-    <dt>Similarity</dt><dd>${Math.round(match.similarity * 100)} %</dd>
+${pathRow}    <dt>Similarity</dt><dd>${Math.round(match.similarity * 100)} %</dd>
     <dt>Reason</dt><dd>${escapeHtml(assessment.reason)}</dd>
   </dl>
   <h3>Pasted code</h3>

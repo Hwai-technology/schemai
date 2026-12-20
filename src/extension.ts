@@ -376,7 +376,7 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
             match: {
               repository: alert.sourceRepo,
               url: alert.sourceUrl ?? '',
-              path: '',
+              path: alert.sourcePath ?? '',
               similarity: alert.similarity ?? 0
             }
           },

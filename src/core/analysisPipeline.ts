@@ -296,6 +296,7 @@ export class AnalysisPipeline {
       license: displayLicense(license.spdxId),
       sourceRepo: match.repository,
       sourceUrl: match.url,
+      sourcePath: match.path || undefined,
       similarity: match.similarity,
       reason
     };
