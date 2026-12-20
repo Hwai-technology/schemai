@@ -478,6 +478,26 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
     });
   });
 
+  it('Analyze File on GPL-3.0 code in a GPL-3.0 project says compatible, with no alert (acceptance bug 8)', async () => {
+    // projectLicense GPL-3.0, restrictedLicenses left at its default (which includes GPL-3.0).
+    state.config = { projectLicense: 'GPL-3.0' };
+    fakeVsCode.window.activeTextEditor = {
+      document: { uri: fakeVsCode.Uri.file('/work/gpl-project.c'), languageId: 'c', getText: () => GPL_CODE },
+      selection: new Range(0, 0, 0, 0),
+      setDecorations: () => undefined
+    } as never;
+
+    await commands.get('schemaAI.analyzeFile')?.();
+    await waitFor(() => state.shown.length > 0, 'the result message');
+
+    assert.deepStrictEqual(state.diagnostics.get('file:///work/gpl-project.c') ?? [], []);
+    assert.ok(!state.shown.some((m) => m.kind === 'warning' || /restricted/.test(m.message)), JSON.stringify(state.shown));
+    assert.ok(
+      state.shown.some((m) => m.kind === 'info' && /GPL-3\.0.*is compatible with the project license \(GPL-3\.0\)/.test(m.message)),
+      JSON.stringify(state.shown)
+    );
+  });
+
   it('uses schemaAI.restrictedLicenses from the settings instead of a hard-coded list', async () => {
     state.config = { restrictedLicenses: ['MIT'] };
 

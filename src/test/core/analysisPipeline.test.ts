@@ -3,6 +3,7 @@ import * as assert from 'assert';
 import {
   AnalysisPipeline,
   AnalysisPipelineDeps,
+  assessLicense,
   CandidateSearch,
   MAX_METADATA_CANDIDATES
 } from '../../core/analysisPipeline';
@@ -686,5 +687,30 @@ describe('AnalysisPipeline: the path of the matched file (acceptance bug 3)', ()
 
     assert.strictEqual(outcome.findings.length, 1);
     assert.strictEqual(outcome.findings[0].sourcePath, undefined);
+  });
+});
+
+describe('assessLicense: the project\'s own license wins over the restricted list (acceptance bug 8)', () => {
+  const gplProject: ProjectPolicy = { ...MIT_POLICY, projectLicense: 'GPL-3.0' };
+
+  it('GPL-3.0 in a GPL-3.0 project with the default restricted licenses (which include GPL-3.0) is low', () => {
+    assert.ok(gplProject.restrictedLicenses.includes('GPL-3.0'), 'the default list restricts GPL-3.0');
+
+    const { severity, reason } = assessLicense('GPL-3.0', gplProject, 'gnu/coreutils');
+
+    assert.strictEqual(severity, 'low');
+    assert.ok(/compatible/.test(reason) && !/restricted/.test(reason), reason);
+  });
+
+  it('a GPL-3.0 project still gets AGPL-3.0 code reported as high', () => {
+    assert.strictEqual(assessLicense('AGPL-3.0', gplProject, 'mongodb/mongo').severity, 'high');
+  });
+
+  it('a GitHub match under the project license gives a low finding', async () => {
+    const search = new FakeSearch([candidate('gnu/checksum-tools', FRAGMENT)], { 'gnu/checksum-tools': { spdxId: 'GPL-3.0' } });
+
+    const outcome = await setup(search, { policy: gplProject }).pipeline.analyze(FRAGMENT, 'ts');
+
+    assert.strictEqual(outcome.findings[0].severity, 'low');
   });
 });
