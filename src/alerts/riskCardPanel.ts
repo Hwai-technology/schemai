@@ -45,7 +45,7 @@ function httpUrl(url: string): string | undefined {
   }
 }
 
-export function renderRiskCardHtml(assessment: RiskAssessment, fragment: CodeFragment): string {
+export function renderRiskCardHtml(assessment: RiskAssessment, fragment: CodeFragment | undefined): string {
   const { license, match } = assessment;
   const repository = escapeHtml(match.repository);
   const url = httpUrl(match.url);
@@ -75,7 +75,7 @@ ${pathRow}    <dt>Similarity</dt><dd>${Math.round(match.similarity * 100)} %</dd
     <dt>Reason</dt><dd>${escapeHtml(assessment.reason)}</dd>
   </dl>
   <h3>Pasted code</h3>
-  <pre><code>${escapeHtml(fragment.text)}</code></pre>
+  <pre><code>${escapeHtml(fragment?.text ?? '')}</code></pre>
 </body>
 </html>`;
 }

@@ -60,6 +60,34 @@ const state = {
 };
 
 const commands = new Map<string, (...args: unknown[]) => unknown>();
+interface WebviewViewProviderLike {
+  resolveWebviewView(view: unknown, context: unknown, token: unknown): void;
+}
+/** Webview view providers the extension registered (the SchemAI Dashboard). */
+const webviewViewProviders: WebviewViewProviderLike[] = [];
+
+/** Opens the SchemAI Dashboard and returns a function that posts a message from its page. */
+const openDashboard = (): ((message: unknown) => Promise<void>) => {
+  let listener: ((message: unknown) => unknown) | undefined;
+  const view = {
+    webview: {
+      options: {},
+      html: '',
+      asWebviewUri: (uri: unknown) => uri,
+      cspSource: 'vscode-resource:',
+      onDidReceiveMessage: (handler: (message: unknown) => unknown) => {
+        listener = handler;
+        return { dispose: () => undefined };
+      }
+    }
+  };
+  assert.strictEqual(webviewViewProviders.length, 1, 'the dashboard provider is registered');
+  webviewViewProviders[0].resolveWebviewView(view, {}, { isCancellationRequested: false });
+  return async (message: unknown) => {
+    await listener?.(message);
+  };
+};
+
 /** Every status bar item the extension created. */
 const statusBarItems: Array<{ text: string; shown: boolean }> = [];
 /** Every webview panel the extension created (the risk card reuses its panel while it is open). */
@@ -117,7 +145,10 @@ const fakeVsCode: any = {
       webviewPanels.push(panel);
       return panel;
     },
-    registerWebviewViewProvider: () => ({ dispose: () => undefined }),
+    registerWebviewViewProvider: (_viewType: string, provider: unknown) => {
+      webviewViewProviders.push(provider as WebviewViewProviderLike);
+      return { dispose: () => undefined };
+    },
     registerTreeDataProvider: () => ({ dispose: () => undefined }),
     withProgress: async (_options: unknown, task: (p: unknown, t: unknown) => unknown) =>
       task({ report: () => undefined }, { isCancellationRequested: false })
@@ -352,6 +383,59 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
 
     assert.ok(html.includes('GPL-3.0'), html);
     assert.ok(!html.includes('<dt>Path</dt>'), html);
+  });
+
+  describe('Dashboard "Details" opens the risk card of that record (acceptance bug 6)', () => {
+    type StoredRecord = { id: string; license?: string; sourceUrl?: string };
+    const records = () => (workspaceState.get(HISTORY_STORAGE_KEY) as StoredRecord[] | undefined) ?? [];
+    const cardAfter = async (post: () => Promise<void>): Promise<string> => {
+      webviewPanels.forEach((panel) => {
+        panel.webview.html = '';
+      });
+      await post();
+      const rendered = webviewPanels.find((panel) => panel.webview.html.length > 0);
+      assert.ok(rendered, 'a risk card panel was rendered');
+      return rendered.webview.html;
+    };
+
+    it('openEntry shows that record: license, source, reason and the pasted code, without an empty Path', async () => {
+      const before = records().length;
+      await runCheckLastPasted(GPL_CODE);
+      await waitFor(() => records().length > before, 'the audit record');
+      const record = records()[records().length - 1];
+      state.shown = [];
+
+      const post = openDashboard();
+      const html = await cardAfter(() => post({ command: 'openEntry', id: record.id }));
+
+      assert.ok(html.includes('GPL-3.0'), html);
+      assert.ok(html.includes(record.sourceUrl ?? '<missing>'), html);
+      assert.ok(html.includes('<dt>Reason</dt>'), html);
+      assert.ok(html.includes('Pasted code') && html.includes('int checksum(const char *buffer, int length)'), html);
+      assert.ok(!html.includes('<dt>Path</dt>'), 'a header license has no file path');
+      assert.ok(!state.shown.some((m) => m.message.startsWith('SchemAI Audit [')), 'no notification instead of the card');
+    });
+
+    it('opens the card without the "Pasted code" section for a record whose code is not kept (older records)', async () => {
+      const old = {
+        id: 'older-record',
+        timestamp: Date.now() - 86_400_000,
+        filePath: 'file:///work/old.c',
+        sourceUrl: 'gnu/old-source',
+        license: 'GPL-3.0',
+        riskLevel: 'high',
+        reason: 'An older GPL alert',
+        reviewStatus: 'PENDING'
+      };
+      workspaceState.set(HISTORY_STORAGE_KEY, [...records(), old]);
+
+      const post = openDashboard();
+      const html = await cardAfter(() => post({ command: 'openEntry', id: old.id }));
+
+      assert.ok(html.includes('gnu/old-source') && html.includes('An older GPL alert'), html);
+      assert.ok(!html.includes('Pasted code'), html);
+      assert.ok(!html.includes('<dt>Path</dt>') && !html.includes('NaN'), html);
+    });
   });
 
   it('uses schemaAI.restrictedLicenses from the settings instead of a hard-coded list', async () => {
@@ -697,6 +781,28 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
       const html = await viewRiskCard(() => runCheckLastPasted(code));
 
       assert.ok(html.includes('<dt>Path</dt><dd>src/checksum.c</dd>'), html);
+    });
+
+    it('Dashboard "Details" of a GitHub record shows its file path, link and similarity (acceptance bug 6)', async () => {
+      const code = codeNamed('dashboardDetails');
+      publish('gnu/dashboard-details', 'GPL-3.0', fileAround(code));
+      type StoredRecord = { id: string; sourceUrl?: string };
+      const records = () => (workspaceState.get(HISTORY_STORAGE_KEY) as StoredRecord[] | undefined) ?? [];
+
+      await runCheckLastPasted(code);
+      await waitFor(() => records().some((r) => r.sourceUrl === 'gnu/dashboard-details'), 'the audit record');
+      const record = records().find((r) => r.sourceUrl === 'gnu/dashboard-details');
+      webviewPanels.forEach((panel) => {
+        panel.webview.html = '';
+      });
+
+      await openDashboard()({ command: 'openEntry', id: record?.id });
+
+      const html = webviewPanels.find((panel) => panel.webview.html.length > 0)?.webview.html ?? '';
+      assert.ok(html.includes('<dt>Path</dt><dd>src/checksum.c</dd>'), html);
+      assert.ok(html.includes('href="https://github.com/gnu/dashboard-details/blob/abc123/src/checksum.c"'), html);
+      assert.ok(html.includes('<dt>Similarity</dt><dd>100 %</dd>'), html);
+      assert.ok(html.includes('dashboardDetailsRollingChecksum'), 'the pasted code');
     });
 
     it('applies schemaAI.similarityThreshold: a half-copied file is reported only under a low threshold', async () => {

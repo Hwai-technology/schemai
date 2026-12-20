@@ -320,3 +320,23 @@ describe('HistoryManager.releaseRange forgets ignored alerts too (review #83 B5)
     assert.ok(ctx.shown().some((m) => m.includes('ignored alert elsewhere')), JSON.stringify(ctx.shown()));
   });
 });
+
+describe('HistoryManager: a record keeps what its risk card shows (acceptance bug 6)', () => {
+  it('stores the similarity, the matched file path and the source link, but never the code', async () => {
+    const ctx = setup();
+    const input: AlertInput = {
+      ...alert('high', 1, 'copied GPL code'),
+      similarity: 0.93,
+      sourcePath: 'src/checksum.c',
+      sourceUrl: 'https://github.com/example/repo/blob/abc/src/checksum.c'
+    };
+
+    await reportAndRecord(ctx, input);
+
+    const [stored] = ctx.memento.get<Record<string, unknown>[]>(HISTORY_STORAGE_KEY) ?? [];
+    assert.strictEqual(stored.similarity, 0.93);
+    assert.strictEqual(stored.sourcePath, 'src/checksum.c');
+    assert.strictEqual(stored.sourceLink, 'https://github.com/example/repo/blob/abc/src/checksum.c');
+    assert.ok(!JSON.stringify(stored).includes('copied code text'), 'the audit history never stores code');
+  });
+});

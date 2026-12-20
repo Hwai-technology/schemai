@@ -115,6 +115,20 @@ describe('Risk card detail view (HU-12 T2)', () => {
       assert.ok(html.includes('<dt>Source</dt>'), html);
     });
 
+    it('omits the "Pasted code" section when the code is not available (older audit records, acceptance bug 6)', () => {
+      const html = renderRiskCardHtml(assessment(), undefined);
+
+      assert.ok(!html.includes('Pasted code'), html);
+      assert.ok(html.includes('<dt>Reason</dt>'), html);
+    });
+
+    it('omits the Similarity row when the similarity is unknown (older audit records, acceptance bug 6)', () => {
+      const html = renderRiskCardHtml(assessment({}, { similarity: Number.NaN }), fragment());
+
+      assert.ok(!html.includes('<dt>Similarity</dt>'), html);
+      assert.ok(!html.includes('NaN'), html);
+    });
+
     it('escapes the pasted code, so a script in it is shown as text and never runs', () => {
       const html = renderRiskCardHtml(
         assessment(),
