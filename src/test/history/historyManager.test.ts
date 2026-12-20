@@ -235,3 +235,45 @@ describe('HistoryManager ignored alerts (HU-13 T2)', () => {
     assert.strictEqual(ctx.shown().length, 1);
   });
 });
+
+describe('HistoryManager: alerts replaced by a new analysis (HU-07 pipeline)', () => {
+  it('does not bring back an alert whose range was analysed again when another alert is ignored', async () => {
+    const ctx = setup();
+    await reportAndRecord(ctx, alert('high', 1, 'old GPL alert, replaced by a new analysis'));
+    const other = await reportAndRecord(ctx, alert('high', 5, 'other GPL alert'));
+
+    // The range of the first alert is analysed again and nothing risky is found.
+    ctx.alerts.clearRange(fakeUri('file:///copied.ts'), fakeRange(1));
+    ctx.history.releaseRange(fakeUri('file:///copied.ts'), fakeRange(1));
+
+    await ctx.history.markFalsePositive(other.id);
+
+    assert.deepStrictEqual(ctx.shown(), []);
+    assert.strictEqual(ctx.history.getRecords().length, 2, 'the audit history keeps both records');
+  });
+
+  it('keeps the alerts of other ranges when a range is released', async () => {
+    const ctx = setup();
+    await reportAndRecord(ctx, alert('high', 1, 'kept GPL alert'));
+    await reportAndRecord(ctx, alert('high', 5, 'replaced GPL alert'));
+    const third = await reportAndRecord(ctx, alert('medium', 9, 'ignored alert'));
+
+    ctx.alerts.clearRange(fakeUri('file:///copied.ts'), fakeRange(5));
+    ctx.history.releaseRange(fakeUri('file:///copied.ts'), fakeRange(5));
+    await ctx.history.markFalsePositive(third.id);
+
+    assert.strictEqual(ctx.shown().length, 1);
+    assert.ok(ctx.shown()[0].includes('kept GPL alert'));
+  });
+
+  it('does not draw a low alert kept in the history when the document is redrawn', async () => {
+    const ctx = setup();
+    // Low findings are recorded in the history but never shown in Problems.
+    await ctx.history.record(alert('low', 2, 'MIT code, compatible'));
+    const risky = await reportAndRecord(ctx, alert('high', 7, 'GPL code'));
+
+    await ctx.history.markFalsePositive(risky.id);
+
+    assert.deepStrictEqual(ctx.shown(), []);
+  });
+});
