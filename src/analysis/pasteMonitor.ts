@@ -35,16 +35,18 @@ export class PasteMonitor {
   private readonly clipboard: ClipboardReader;
   private readonly onPaste: PasteHandler;
   private readonly isAutoAnalyzeEnabled?: AutoAnalyzeGate;
+  private readonly createRange: RangeFactory;
 
   constructor(
     clipboard: ClipboardReader,
     onPaste: PasteHandler,
     isAutoAnalyzeEnabled?: AutoAnalyzeGate,
-    _createRange?: RangeFactory
+    createRange?: RangeFactory
   ) {
     this.clipboard = clipboard;
     this.onPaste = onPaste;
     this.isAutoAnalyzeEnabled = isAutoAnalyzeEnabled;
+    this.createRange = createRange ?? PasteMonitor.vscodeRange;
   }
 
   public register(
@@ -101,9 +103,37 @@ export class PasteMonitor {
         text: insertedText,
         languageId: event.document.languageId,
         documentUri: event.document.uri,
-        range: change.range
+        range: this.pastedRange(change)
       });
     }
+  }
+
+  /**
+   * The lines the paste put in the document, from the start of its first line
+   * to the end of its last one. `change.range` is the range the paste
+   * replaced: an empty range at the cursor for a plain paste.
+   */
+  private pastedRange(change: vscode.TextDocumentContentChangeEvent): vscode.Range {
+    const start = change.range?.start;
+    if (!start) {
+      return change.range;
+    }
+    const lines = PasteMonitor.normalizeLineEndings(change.text).split('\n');
+    if (lines.length > 1 && lines[lines.length - 1] === '') {
+      // The final newline ends the last pasted line; it does not start another one.
+      lines.pop();
+    }
+    const last = lines[lines.length - 1];
+    const endLine = start.line + lines.length - 1;
+    const endCharacter = lines.length === 1 ? start.character + last.length : last.length;
+    return this.createRange(start.line, 0, endLine, endCharacter);
+  }
+
+  /** The real vscode.Range, loaded lazily: the `vscode` module only exists inside the extension host. */
+  private static vscodeRange(startLine: number, startCharacter: number, endLine: number, endCharacter: number): vscode.Range {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { Range } = require('vscode') as typeof vscode;
+    return new Range(startLine, startCharacter, endLine, endCharacter);
   }
 
   private static normalizeLineEndings(text: string): string {

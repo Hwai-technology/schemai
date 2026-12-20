@@ -531,7 +531,8 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
   const pasteMonitor = new PasteMonitor(
     vs.env.clipboard,
     pasteHandler,
-    isAutoAnalyze
+    isAutoAnalyze,
+    (startLine, startCharacter, endLine, endCharacter) => new vs.Range(startLine, startCharacter, endLine, endCharacter)
   );
   pasteMonitor.register(context, vs.workspace);
 
