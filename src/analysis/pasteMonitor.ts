@@ -28,9 +28,6 @@ export interface WorkspaceEventSource {
   ) => vscode.Disposable;
 }
 
-/**
- * Monitors editor document changes to detect multi-line clipboard paste events.
- */
 /** A reported paste: the clipboard text, the lines it covers and when. */
 interface LastPaste {
   readonly clipboard: string;
@@ -41,6 +38,9 @@ interface LastPaste {
 const isBefore = (a: vscode.Position, b: vscode.Position): boolean =>
   a.line < b.line || (a.line === b.line && a.character < b.character);
 
+/**
+ * Monitors editor document changes to detect multi-line clipboard paste events.
+ */
 export class PasteMonitor {
   /** How long after a paste its follow-up change events are recognised as part of it. */
   private static readonly FOLLOW_UP_WINDOW_MS = 2_000;
