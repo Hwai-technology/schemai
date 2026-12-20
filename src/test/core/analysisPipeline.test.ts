@@ -65,6 +65,8 @@ interface FakeRepository {
   fork?: boolean;
   stars?: number;
   error?: Error;
+  /** The /license fallback of this repository fails with it. */
+  licenseError?: Error;
 }
 
 class FakeSearch implements CandidateSearch {
@@ -106,8 +108,9 @@ class FakeSearch implements CandidateSearch {
 
   public async fetchRepositoryLicense(fullName: string): Promise<LicenseInfo> {
     this.licenseRequests.push(fullName);
-    if (this.licenseError) {
-      throw this.licenseError;
+    const error = this.licenseError ?? this.repositories[fullName]?.licenseError;
+    if (error) {
+      throw error;
     }
     return this.licenseOf(fullName);
   }
@@ -742,5 +745,35 @@ describe('AnalysisPipeline: similarity first; fork and stars only break near tie
     const outcome = await setup(search).pipeline.analyze(FRAGMENT, 'ts');
 
     assert.deepStrictEqual(outcome.findings.map((f) => [f.sourceRepo, f.severity]), [['gpl/fork', 'high']]);
+  });
+});
+
+describe('AnalysisPipeline: a rate-limited first candidate falls back to a tied one already read (review #85, minor)', () => {
+  const rateLimited = () => ({ error: new RateLimitError(403, { 'x-ratelimit-remaining': '0' }), licenseError: new RateLimitError(429, {}) });
+
+  it('reports the other 100% match whose metadata was read, instead of ending as rate-limited', async () => {
+    const search = new FakeSearch(
+      [candidate('first/limited', FRAGMENT), candidate('second/read', FRAGMENT)],
+      { 'second/read': { spdxId: 'GPL-3.0' } },
+      { 'first/limited': rateLimited(), 'second/read': { stars: 5 } }
+    );
+
+    const outcome = await setup(search).pipeline.analyze(FRAGMENT, 'ts');
+
+    assert.strictEqual(outcome.status, 'ok');
+    assert.deepStrictEqual(outcome.findings.map((f) => [f.sourceRepo, f.severity]), [['second/read', 'high']]);
+  });
+
+  it('stays rate-limited rather than report a less similar match (it could hide the real source)', async () => {
+    const search = new FakeSearch(
+      [candidate('first/limited', FRAGMENT), candidate('second/similar', FRAGMENT_LINES.filter((_, i) => i !== 1).join('\n'))],
+      { 'second/similar': { spdxId: 'MIT' } },
+      { 'first/limited': rateLimited(), 'second/similar': { stars: 5 } }
+    );
+
+    const outcome = await setup(search).pipeline.analyze(FRAGMENT, 'ts');
+
+    assert.strictEqual(outcome.status, 'rate-limited');
+    assert.deepStrictEqual(outcome.findings, []);
   });
 });
