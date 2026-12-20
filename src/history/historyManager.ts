@@ -1,5 +1,5 @@
 import type * as vscode from 'vscode';
-import { defaultRangeFactory, RangeFactory, shiftRange, TextChange } from '../alerts/rangeShift';
+import { defaultRangeFactory, isDeleted, RangeFactory, shiftRange, TextChange } from '../alerts/rangeShift';
 import { rangesOverlap } from '../alerts/diagnosticsManager';
 import type { AlertInput, DiagnosticsManager } from '../alerts/diagnosticsManager';
 import type { HistoryStorage, IAuditRecord } from './historyStorage';
@@ -78,7 +78,9 @@ export class HistoryManager {
           continue;
         }
         const range = shiftRange(alert.range, changes, this.createRange);
-        if (range) {
+        if (range && isDeleted(range)) {
+          alerts.delete(id);
+        } else if (range) {
           alerts.set(id, { ...alert, range });
         }
       }

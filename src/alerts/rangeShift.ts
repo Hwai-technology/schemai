@@ -33,10 +33,19 @@ export const defaultRangeFactory: RangeFactory = (startLine, startCharacter, end
   }
 };
 
-/** Where `position` is after `change`: positions before it stay, those after it move with the text. */
-const shiftPosition = (position: PositionLike, change: TextChange): PositionLike => {
+/**
+ * Where the `edge` of a range is after `change`: positions before it stay,
+ * those after it move with the text. Text inserted right at the end of a
+ * range is not part of it, and a start inside replaced text moves to the
+ * start of the new text (so the new code's analysis replaces the alert).
+ */
+const shiftPosition = (position: PositionLike, change: TextChange, edge: 'start' | 'end'): PositionLike => {
   const { start, end } = change.range;
   if (compare(position, start) <= 0 && compare(position, end) < 0) {
+    return position;
+  }
+  if (edge === 'end' && compare(position, start) === 0) {
+    // Text inserted right after the alert's code is not part of it.
     return position;
   }
   const lines = change.text.split(/\r?\n/);
@@ -46,13 +55,16 @@ const shiftPosition = (position: PositionLike, change: TextChange): PositionLike
     character: lines.length === 1 ? start.character + lastInserted.length : lastInserted.length
   };
   if (compare(position, end) < 0) {
-    // Inside the replaced text: it is gone, so the position ends up at the end of the new text.
-    return insertedEnd;
+    // Inside the replaced text: the range covers the new text.
+    return edge === 'start' ? start : insertedEnd;
   }
   return position.line === end.line
     ? { line: insertedEnd.line, character: insertedEnd.character + (position.character - end.character) }
     : { line: position.line + (insertedEnd.line - end.line), character: position.character };
 };
+
+/** True when an edit deleted all the code of the range. */
+export const isDeleted = (range: vscode.Range): boolean => compare(range.start, range.end) >= 0;
 
 /**
  * `range` after the edits of one change event, or `undefined` when it did not
@@ -71,8 +83,8 @@ export const shiftRange = (
   let end: PositionLike = range.end;
   const lastFirst = [...changes].sort((a, b) => compare(b.range.start, a.range.start));
   for (const change of lastFirst) {
-    start = shiftPosition(start, change);
-    end = shiftPosition(end, change);
+    start = shiftPosition(start, change, 'start');
+    end = shiftPosition(end, change, 'end');
   }
   if (compare(start, range.start) === 0 && compare(end, range.end) === 0) {
     return undefined;

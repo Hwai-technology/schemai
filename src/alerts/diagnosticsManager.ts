@@ -1,5 +1,5 @@
 import type * as vscode from 'vscode';
-import { defaultRangeFactory, RangeFactory, shiftRange, TextChange } from './rangeShift';
+import { defaultRangeFactory, isDeleted, RangeFactory, shiftRange, TextChange } from './rangeShift';
 import type { RiskSeverity } from '../types';
 
 // AlertInput will be mapped from RiskAssessment once COORD adds the shared types to src/types.ts.
@@ -134,13 +134,13 @@ export class DiagnosticsManager implements AlertLookup {
    */
   public shiftRanges(uri: vscode.Uri, changes: readonly TextChange[]): boolean {
     let moved = false;
-    const alerts = this.getAlerts(uri).map((alert) => {
+    const alerts = this.getAlerts(uri).flatMap((alert) => {
       const range = shiftRange(alert.range, changes, this.createRange);
       if (!range) {
         return alert;
       }
       moved = true;
-      return { ...alert, range };
+      return isDeleted(range) ? [] : { ...alert, range };
     });
     if (moved) {
       this.alertsByDocument.set(uri.toString(), alerts);
