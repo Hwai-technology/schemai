@@ -287,21 +287,31 @@ export class AnalysisPipeline {
 
     // The first source whose license is known is reported; a source whose metadata
     // failed gets its license on its own, and is skipped only if that fails too.
+    // After a rate limit (or a rejected token) no more requests are made: only a
+    // match tied with the best one whose metadata was already read may still be
+    // reported. A less similar one could hide the real source, so the analysis
+    // then ends as rate-limited.
+    const best = ranked[0].match.similarity;
     let firstError: unknown;
+    let stopError: unknown;
     for (const { match, info } of ranked) {
+      if (stopError !== undefined && (!info || match.similarity < best - SIMILARITY_TIE)) {
+        continue;
+      }
       let license: LicenseInfo;
       try {
         license = info?.license ?? (await this.deps.search.fetchRepositoryLicense(match.repository));
       } catch (error) {
         if (stopsTheAnalysis(error)) {
-          throw error;
+          stopError = error;
+        } else {
+          firstError = firstError ?? error;
         }
-        firstError = firstError ?? error;
         continue;
       }
       return [this.toFinding(match, license)];
     }
-    throw firstError;
+    throw stopError ?? firstError;
   }
 
   private toFinding(match: SourceMatch, license: LicenseInfo): Finding {
