@@ -2,7 +2,7 @@
   "name": "schema-ai",
   "displayName": "SchemAI - External Code & License Risk Analyzer",
   "description": "Smart extension to detect external code, search sources (GitHub), evaluate license compatibility, and assess risks on paste.",
-  "version": "3.0.4",
+  "version": "3.0.5",
   "publisher": "schemai-team",
   "license": "MIT",
   "icon": "media/schema_ai_team_logo.jpg",
@@ -44,9 +44,9 @@
         },
         "schemaAI.minFragmentLines": {
           "type": "integer",
-          "default": 3,
+          "default": 5,
           "minimum": 1,
-          "description": "Minimum number of lines a pasted fragment must have to be analyzed."
+          "description": "Minimum number of non-empty lines a pasted fragment must have to be searched on GitHub automatically. Analyze Selection and Analyze File work on any size."
         },
         "schemaAI.allowedLicenses": {
           "type": "array",
@@ -165,6 +165,11 @@
         "category": "SchemAI"
       },
       {
+        "command": "schemaAI.restoreAlert",
+        "title": "Restore Ignored Alert",
+        "category": "SchemAI"
+      },
+      {
         "command": "schemaAI.explainRiskWithAI",
         "title": "Generate AI License Explanation",
         "category": "SchemAI"
@@ -254,6 +259,11 @@
         {
           "command": "schemaAI.markFalsePositive",
           "when": "view == schemaAI.auditHistoryView && viewItem == pasteAuditEntry",
+          "group": "inline"
+        },
+        {
+          "command": "schemaAI.restoreAlert",
+          "when": "view == schemaAI.auditHistoryView && viewItem == falsePositiveAuditEntry",
           "group": "inline"
         }
       ]

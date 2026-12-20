@@ -9,6 +9,7 @@ import {
   CancellationTokenLike,
   ProgressOptionsLike
 } from '../../analysis/manualAnalysis';
+import { DO_NOT_CACHE } from '../../analysis/analysisQueue';
 
 class FakeWindow implements WindowWithProgress {
   public progressOptions?: ProgressOptionsLike;
@@ -167,5 +168,38 @@ describe('ManualAnalysis (HU-06 T2)', () => {
 
     assert.strictEqual(result.completed, true);
     assert.strictEqual(result.analyzedCount, 1);
+  });
+
+  describe('a fragment that was NOT checked (review #83 B2)', () => {
+    it('shows no "Analysis complete" summary when the analysis says the code was not checked', async () => {
+      const fakeWindow = new FakeWindow();
+
+      const result = await new ManualAnalysisRunner(fakeWindow).run(['const x = 1;'], async () => DO_NOT_CACHE);
+
+      assert.ok(!fakeWindow.infoMessages.some((m) => /Analysis complete/.test(m)), JSON.stringify(fakeWindow.infoMessages));
+      assert.deepStrictEqual(fakeWindow.infoMessages, [], 'only the not-checked message (shown by the analysis) appears');
+      assert.strictEqual(result.notCheckedCount, 1);
+      assert.strictEqual(result.cancelled, false);
+    });
+
+    it('shows no summary when any of several fragments was not checked', async () => {
+      const fakeWindow = new FakeWindow();
+      const results = [{ status: 'ok' }, DO_NOT_CACHE];
+
+      const result = await new ManualAnalysisRunner(fakeWindow).run(['a', 'b'], async () => results.shift());
+
+      assert.deepStrictEqual(fakeWindow.infoMessages, []);
+      assert.strictEqual(result.analyzedCount, 2);
+      assert.strictEqual(result.notCheckedCount, 1);
+    });
+
+    it('still shows the summary when every fragment was checked', async () => {
+      const fakeWindow = new FakeWindow();
+
+      const result = await new ManualAnalysisRunner(fakeWindow).run(['a'], async () => ({ status: 'ok', findings: [] }));
+
+      assert.deepStrictEqual(fakeWindow.infoMessages, ['SchemAI: Analysis complete. 1 fragment(s) analyzed.']);
+      assert.strictEqual(result.notCheckedCount, 0);
+    });
   });
 });

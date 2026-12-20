@@ -24,11 +24,14 @@ const readPackageJson = (): PackageJson =>
 
 describe('Smoke Test & Module Integration (COORD)', () => {
   const registeredCommands = new Map<string, (...args: unknown[]) => unknown>();
+  /** How many times each command id was registered during activate(). */
+  const registrationCounts = new Map<string, number>();
   let fakeContext: vscode.ExtensionContext;
   let fakeVsCode: any;
 
   before(() => {
     registeredCommands.clear();
+    registrationCounts.clear();
 
     const mockDiagnosticCollection = {
       name: 'schemai',
@@ -51,6 +54,7 @@ describe('Smoke Test & Module Integration (COORD)', () => {
     fakeVsCode = {
       commands: {
         registerCommand: (id: string, handler: (...args: unknown[]) => unknown) => {
+          registrationCounts.set(id, (registrationCounts.get(id) ?? 0) + 1);
           registeredCommands.set(id, handler);
           return { dispose: () => registeredCommands.delete(id) };
         }
@@ -211,6 +215,23 @@ describe('Smoke Test & Module Integration (COORD)', () => {
       assert.ok(
         registeredCommands.has(cmd),
         `Command ${cmd} contributed in package.json was not registered during activate()`
+      );
+    }
+  });
+
+  it('registers every command contributed in package.json exactly once (Phase 3)', () => {
+    const contributedCommands = (readPackageJson().contributes?.commands ?? []).map((c) => c.command);
+
+    assert.strictEqual(
+      new Set(contributedCommands).size,
+      contributedCommands.length,
+      'package.json must not declare a command twice'
+    );
+    for (const cmd of contributedCommands) {
+      assert.strictEqual(
+        registrationCounts.get(cmd),
+        1,
+        `Command ${cmd} must be registered exactly once during activate(), got ${registrationCounts.get(cmd) ?? 0}`
       );
     }
   });

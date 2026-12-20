@@ -18,6 +18,9 @@ export const DO_NOT_CACHE: unique symbol = Symbol('schemai.analysisQueue.doNotCa
 
 export type AnalysisWorker = (item: QueuedAnalysisItem) => Promise<unknown> | unknown;
 
+/** Receives a paste whose code was already analysed, with the cached result. */
+export type CachedResultHandler = (item: QueuedAnalysisItem, result: unknown) => Promise<unknown> | unknown;
+
 export interface AnalysisQueueOptions {
   debounceMs?: number;
   worker?: AnalysisWorker;
@@ -40,6 +43,7 @@ export class AnalysisQueue {
   private static instance?: AnalysisQueue;
   private readonly debounceMs: number;
   private worker?: AnalysisWorker;
+  private cachedResultHandler?: CachedResultHandler;
   private readonly maxCacheSize: number;
 
   private queue: QueuedAnalysisItem[] = [];
@@ -67,6 +71,15 @@ export class AnalysisQueue {
     this.worker = worker;
   }
 
+  /**
+   * Called, instead of the worker, for an automatic paste whose code already
+   * has a cached result: the result is reused (no new analysis) but can still
+   * be reported for the paste's own document and range.
+   */
+  public setCachedResultHandler(handler: CachedResultHandler): void {
+    this.cachedResultHandler = handler;
+  }
+
   public getDebounceMs(): number {
     return this.debounceMs;
   }
@@ -77,6 +90,7 @@ export class AnalysisQueue {
   public enqueue(item: QueuedAnalysisItem, immediate = false): void {
     const key = item.fingerprintHash || item.fingerprint;
     if (this.resultCache.has(key) && !item.isManual) {
+      this.handOverCachedResult(item, this.resultCache.get(key));
       return;
     }
 
@@ -121,6 +135,7 @@ export class AnalysisQueue {
 
         const key = item.fingerprintHash || item.fingerprint;
         if (this.resultCache.has(key) && !item.isManual) {
+          this.handOverCachedResult(item, this.resultCache.get(key));
           continue;
         }
 
@@ -149,6 +164,17 @@ export class AnalysisQueue {
         void this.processQueue();
       }
     }
+  }
+
+  /** Lets the handler report a cached result for this item, without blocking the queue. */
+  private handOverCachedResult(item: QueuedAnalysisItem, result: unknown): void {
+    const handler = this.cachedResultHandler;
+    if (!handler) {
+      return;
+    }
+    void Promise.resolve()
+      .then(() => handler(item, result))
+      .catch(() => undefined);
   }
 
   private cacheResult(key: string, result: unknown): void {

@@ -6,14 +6,15 @@ import { register as registerRiskCardPanel } from './alerts/riskCardPanel';
 import { registerAnalysisCommands } from './analysis/commands';
 import { AnalysisQueue, createPasteAnalysisHandler, DO_NOT_CACHE, QueuedAnalysisItem } from './analysis/analysisQueue';
 import { CodeAnalyzer } from './analysis/codeAnalyzer';
+import { CancellationTokenLike, ManualAnalysisRunner, WindowWithProgress } from './analysis/manualAnalysis';
 import { PasteMonitor } from './analysis/pasteMonitor';
 import { AuthManager } from './auth/authManager';
 import { AuthStatusBar } from './auth/authStatusBar';
 import { registerAuthCommands } from './auth/commands';
 import { ConfigManager } from './config/configManager';
 import { ConfigurationReader, SETTINGS_SECTION, SettingsManager } from './config/settings';
-import { detectWorkspaceLicense } from './config/workspaceLicense';
-import { AnalysisPipeline } from './core/analysisPipeline';
+import { offerWorkspaceLicense } from './config/workspaceLicense';
+import { AnalysisOutcome, AnalysisPipeline } from './core/analysisPipeline';
 import { presentAnalysisStatus } from './core/analysisStatusPresenter';
 import { HistoryManager } from './history/historyManager';
 import { HistoryStorage, HISTORY_STORAGE_KEY, IAuditRecord } from './history/historyStorage';
@@ -142,6 +143,30 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
           void vs.window.showInformationMessage('SchemAI: Alert marked as false positive.');
         }
       }),
+      // HU-13 T2: undo a false positive, from the history view (inline) or the Command Palette.
+      vs.commands.registerCommand('schemaAI.restoreAlert', async (item?: { entry?: { id: string } }) => {
+        let id = item?.entry?.id;
+        if (!id) {
+          const ignored = historyManager.getIgnored();
+          if (ignored.length === 0) {
+            void vs.window.showInformationMessage('SchemAI: There are no ignored alerts to restore.');
+            return;
+          }
+          const picked = await vs.window.showQuickPick(
+            ignored.map((record) => ({
+              label: `[${record.license || 'UNKNOWN'}] ${record.filePath.split(/[/\\]/).pop() || record.filePath}`,
+              description: record.sourceUrl,
+              detail: record.reason,
+              id: record.id
+            })),
+            { placeHolder: 'Select the ignored alert to restore' }
+          );
+          id = picked?.id;
+        }
+        if (id && (await historyManager.restore(id))) {
+          void vs.window.showInformationMessage('SchemAI: Alert restored.');
+        }
+      }),
       // `recordId` comes from a risk warning; menus pass a Uri and the palette nothing.
       vs.commands.registerCommand('schemaAI.explainRiskWithAI', async (recordId?: unknown) => {
         const records = historyManager.getRecords();
@@ -245,11 +270,20 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
     async (uri: vscode.Uri, range: vscode.Range) => {
       const alert = diagnosticsManager.findAlert(uri, range);
       if (alert) {
-        const record = await historyManager.record(alert);
-        await historyManager.markFalsePositive(record.id);
+        // Ignore the alert's own record(s): a new record would leave the original one
+        // active, and the redraw would show the alert again.
+        const ids = historyManager.activeRecordIdsAt(uri, range);
+        if (ids.length === 0) {
+          ids.push((await historyManager.record(alert)).id);
+        }
+        for (const id of ids) {
+          await historyManager.markFalsePositive(id);
+        }
       } else {
         diagnosticsManager.clear(uri);
       }
+      refreshAlertViews(uri);
+      sidebarProvider?.updateView();
     }
   );
   context.subscriptions.push(ignoreAlertDisposable);
@@ -262,6 +296,14 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
     vs.workspace?.getConfiguration
       ? vs.workspace.getConfiguration(SETTINGS_SECTION)
       : { get: <T>(_key: string, defaultValue?: T) => defaultValue } as ConfigurationReader;
+
+  // HU-04 T3: settings apply without restarting. The pipeline reads them on every analysis;
+  // results cached under the old settings (threshold, policy, minimum size) are dropped.
+  if (typeof vs.workspace?.onDidChangeConfiguration === 'function') {
+    context.subscriptions.push(
+      SettingsManager.watch(vs.workspace, schemaConfig, () => queue.clearCache())
+    );
+  }
 
   const searchClient = new GitHubSearchClient(
     () => authManager.getAccessToken(),
@@ -358,35 +400,63 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
    * Returns DO_NOT_CACHE when the code was not really checked (signed out,
    * offline, rate limited, too short) so the same code is analysed again later.
    */
-  const analyzeAndReportItem = async (item: QueuedAnalysisItem): Promise<unknown> => {
+  const analyzeAndReportItem = async (
+    item: QueuedAnalysisItem,
+    options: { ignoreMinLines?: boolean; token?: CancellationTokenLike; retry?: () => void } = {}
+  ): Promise<unknown> => {
     if (!item.text || item.text.trim().length === 0) {
       return DO_NOT_CACHE;
     }
 
     // Resolved before the search, so switching files meanwhile cannot move the alert.
     const { uri, range } = locate(item);
-    const outcome = await pipeline.analyze(item.text, item.languageId || 'plaintext');
+    const outcome = await pipeline.analyze(item.text, item.languageId || 'plaintext', {
+      ignoreMinLines: options.ignoreMinLines
+    });
+    if (options.token?.isCancellationRequested) {
+      // The user cancelled while GitHub was being searched: report nothing.
+      return DO_NOT_CACHE;
+    }
     const proceed = presentAnalysisStatus(
       outcome,
       { window: vs.window, commands: vs.commands },
       {
         isManual: item.isManual === true,
         minLines: SettingsManager.getMinFragmentLines(schemaConfig()),
-        retry: () => queue.enqueue({ ...item, id: `${item.id}-retry` }, true)
+        retry: options.retry ?? (() => queue.enqueue({ ...item, id: `${item.id}-retry` }, true))
       }
     );
     if (!proceed) {
       return DO_NOT_CACHE;
     }
 
-    if (!uri || !range) {
-      return outcome;
+    if (uri && range) {
+      await reportFindings(item, outcome, uri, range);
     }
+    return outcome;
+  };
 
+  /**
+   * Shows the findings of an analysis at `range` of `uri`: Problems, underline,
+   * hover, audit history and one notification for the most severe alert.
+   */
+  const reportFindings = async (
+    item: QueuedAnalysisItem,
+    outcome: AnalysisOutcome,
+    uri: vscode.Uri,
+    range: vscode.Range
+  ): Promise<void> => {
     // A new analysis of this range replaces its previous alerts; other ranges keep theirs.
     diagnosticsManager.clearRange(uri, range);
     historyManager.releaseRange(uri, range);
-    const alerts: AlertInput[] = outcome.findings.map((finding) => ({ ...finding, uri, range }));
+    const found: AlertInput[] = outcome.findings.map((finding) => ({ ...finding, uri, range }));
+    // The pipeline gives one finding per source repo. Analyze File covers the whole document,
+    // so a source it already has an alert from (e.g. from the paste that brought the code in,
+    // shown or ignored) is the same code: it gets no second alert (uri + range + source repo).
+    const wholeDocument = item.isManual === true && !item.range;
+    const alerts = wholeDocument
+      ? found.filter((alert) => !historyManager.hasAlertFrom(uri, alert.sourceRepo))
+      : found;
     for (const alert of alerts) {
       if (alert.severity !== 'low') {
         diagnosticsManager.report(alert);
@@ -394,14 +464,21 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
     }
     refreshAlertViews(uri);
 
-    if (alerts.length === 0) {
+    if (found.length === 0) {
       if (item.isManual) {
         const threshold = Math.round(SettingsManager.getSimilarityThreshold(schemaConfig()) * 100);
         void vs.window.showInformationMessage(
           `SchemAI: Code analyzed — no public GitHub source found with at least ${threshold}% similarity.`
         );
       }
-      return outcome;
+      return;
+    }
+    if (alerts.length === 0) {
+      const sources = found.map((alert) => `${alert.license} (${alert.sourceRepo})`).join(', ');
+      void vs.window.showInformationMessage(
+        `SchemAI: Code analyzed — ${sources} is already reported for this file; see Problems or the SchemAI history.`
+      );
+      return;
     }
 
     const records = [];
@@ -428,10 +505,18 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
         `SchemAI: Code analyzed — ${topAlert.license} (${topAlert.sourceRepo}) is compatible with the project license (${projectLicense}).`
       );
     }
-    return outcome;
   };
 
   queue.setWorker((item) => analyzeAndReportItem(item));
+  // The same code pasted elsewhere reuses the cached result (no new GitHub search),
+  // but its alerts belong to the new document and range.
+  queue.setCachedResultHandler(async (item, cached) => {
+    const outcome = cached as AnalysisOutcome | undefined;
+    const { uri, range } = locate(item);
+    if (outcome?.status === 'ok' && uri && range) {
+      await reportFindings(item, outcome, uri, range);
+    }
+  });
 
   const pasteHandler = createPasteAnalysisHandler(queue, (text) => CodeAnalyzer.generateFingerprint(text));
 
@@ -450,24 +535,36 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
   );
   pasteMonitor.register(context, vs.workspace);
 
+  // HU-06 T2: Analyze Selection / Analyze File run in a cancellable progress notification,
+  // on fragments of any size.
+  const manualRunner = new ManualAnalysisRunner(vs.window as unknown as WindowWithProgress);
+  const runManualAnalysis = (item: QueuedAnalysisItem): Promise<unknown> =>
+    manualRunner.run(
+      [item.text],
+      (_fragment, token) =>
+        analyzeAndReportItem(item, {
+          ignoreMinLines: true,
+          token,
+          retry: () => void runManualAnalysis(item)
+        }),
+      { title: item.range ? 'SchemAI: Analyzing selection...' : 'SchemAI: Analyzing file...' }
+    );
+
   const analysisDisposables = registerAnalysisCommands(
     vs.commands,
     vs.window,
     (text, metadata) => {
       const fingerprint = CodeAnalyzer.generateFingerprint(text);
-      queue.enqueue(
-        {
-          id: `manual-${Date.now()}`,
-          text,
-          fingerprint,
-          fingerprintHash: fingerprint,
-          languageId: metadata?.languageId,
-          documentUri: metadata?.uri,
-          range: metadata?.range,
-          isManual: true
-        },
-        true
-      );
+      return runManualAnalysis({
+        id: `manual-${Date.now()}`,
+        text,
+        fingerprint,
+        fingerprintHash: fingerprint,
+        languageId: metadata?.languageId,
+        documentUri: metadata?.uri,
+        range: metadata?.range,
+        isManual: true
+      });
     },
     vs.workspace
   );
@@ -503,10 +600,23 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
     );
   }
 
-  // 6. Workspace License Detection
-  if (vs.workspace?.workspaceFolders && vs.workspace.workspaceFolders.length > 0) {
-    detectWorkspaceLicense().catch(() => {
-      // Non-blocking background detection
+  // 6. Workspace License (HU-01 T4): offer the LICENSE file of the workspace as the project license
+  if (vs.workspace?.workspaceFolders && vs.workspace.workspaceFolders.length > 0 && vs.workspace.fs) {
+    offerWorkspaceLicense(
+      {
+        workspaceFolders: vs.workspace.workspaceFolders,
+        fs: vs.workspace.fs,
+        joinPath: (root, name) => vs.Uri.joinPath(root as vscode.Uri, name)
+      },
+      {
+        window: vs.window,
+        configuration: vs.workspace.getConfiguration(SETTINGS_SECTION),
+        target: vs.ConfigurationTarget?.Workspace ?? 2
+      },
+      SettingsManager.getProjectLicense(schemaConfig()),
+      context.workspaceState
+    ).catch(() => {
+      // Non-blocking: activation never fails because of the LICENSE file.
     });
   }
 }

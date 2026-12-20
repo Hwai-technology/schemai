@@ -1,4 +1,5 @@
 import type * as vscode from 'vscode';
+import { DO_NOT_CACHE } from './analysisQueue';
 
 /**
  * Value equivalent to vscode.ProgressLocation.Notification (15).
@@ -39,6 +40,8 @@ export interface ManualAnalysisResult {
   readonly analyzedCount: number;
   readonly totalCount: number;
   readonly summary: string;
+  /** Fragments whose analysis returned DO_NOT_CACHE: the code was not checked. */
+  readonly notCheckedCount: number;
 }
 
 export type SearchFunction = (
@@ -77,6 +80,7 @@ export class ManualAnalysisRunner {
     return await this.window.withProgress(progressOptions, async (progress, token) => {
       const total = fragments.length;
       let analyzedCount = 0;
+      let notCheckedCount = 0;
       let wasCancelled = token.isCancellationRequested;
 
       if (total === 0) {
@@ -87,7 +91,8 @@ export class ManualAnalysisRunner {
           cancelled: false,
           analyzedCount: 0,
           totalCount: 0,
-          summary
+          summary,
+          notCheckedCount: 0
         };
       }
 
@@ -108,7 +113,9 @@ export class ManualAnalysisRunner {
           break;
         }
 
-        await searchFn(fragments[i], token);
+        if ((await searchFn(fragments[i], token)) === DO_NOT_CACHE) {
+          notCheckedCount++;
+        }
         analyzedCount++;
 
         if (token.isCancellationRequested) {
@@ -125,7 +132,21 @@ export class ManualAnalysisRunner {
           cancelled: true,
           analyzedCount,
           totalCount: total,
-          summary
+          summary,
+          notCheckedCount
+        };
+      }
+
+      // A fragment that was not checked already told the user why (signed out, offline...):
+      // "Analysis complete" next to "the code was NOT checked" would contradict it.
+      if (notCheckedCount > 0) {
+        return {
+          completed: true,
+          cancelled: false,
+          analyzedCount,
+          totalCount: total,
+          summary: '',
+          notCheckedCount
         };
       }
 
@@ -136,7 +157,8 @@ export class ManualAnalysisRunner {
         cancelled: false,
         analyzedCount,
         totalCount: total,
-        summary
+        summary,
+        notCheckedCount
       };
     });
   }
