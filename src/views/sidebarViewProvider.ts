@@ -20,7 +20,8 @@ export class SchemAISidebarViewProvider implements vscode.WebviewViewProvider {
   constructor(
     private readonly historyManager: HistoryManager,
     private readonly llmService?: LLMService,
-    private readonly extensionUri?: vscode.Uri
+    private readonly extensionUri?: vscode.Uri,
+    private readonly explainRecord?: (record: IAuditRecord) => Promise<ExplanationResult>
   ) {
     this.historyManager.onHistoryChanged(() => {
       this.updateView();
@@ -97,19 +98,15 @@ export class SchemAISidebarViewProvider implements vscode.WebviewViewProvider {
       return;
     }
 
-    if (this.llmService) {
+    if (this.explainRecord) {
+      const explainRecord = this.explainRecord;
       void vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
           title: `SchemAI: Analyzing ${entry.license || 'License'} Risk with AI...`
         },
         async () => {
-          if (!this.llmService) return;
-          const snippetPreview = `// File: ${entry.filePath}\n// Detected: ${entry.license || 'Unknown'}\n// Reason: ${entry.reason}`;
-          this.currentExplanation = await this.llmService.explainRisk(
-            snippetPreview,
-            entry.license || 'GPL-3.0'
-          );
+          this.currentExplanation = await explainRecord(entry);
           this.updateView();
         }
       );
@@ -159,6 +156,8 @@ export class SchemAISidebarViewProvider implements vscode.WebviewViewProvider {
     const providerLabel =
       llmConfig?.provider === 'local'
         ? `Local LLM (${llmConfig.model || 'Ollama'})`
+        : llmConfig?.provider === 'deepseek'
+        ? `Cloud API (DeepSeek ${llmConfig.model})`
         : llmConfig?.provider === 'openai'
         ? `Cloud API (OpenAI ${llmConfig.model || 'gpt-4o'})`
         : 'Custom LLM API';

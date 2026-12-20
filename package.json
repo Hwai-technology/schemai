@@ -86,21 +86,25 @@
           "type": "string",
           "enum": [
             "local",
+            "deepseek",
             "openai",
             "custom"
           ],
           "default": "local",
-          "description": "AI provider for generating license risk explanations: Local LLM (Ollama, LM Studio) or Cloud API (OpenAI, Custom)."
+          "description": "AI provider for license explanations. local: Ollama or LM Studio, the code stays on your computer. deepseek, openai, custom: a fragment of the code is sent to that service.",
+          "scope": "application"
         },
         "schemaAI.llmEndpoint": {
           "type": "string",
           "default": "http://localhost:11434/v1/chat/completions",
-          "description": "API endpoint for LLM explanations (e.g., http://localhost:11434/v1/chat/completions for local Ollama, or https://api.openai.com/v1/chat/completions for OpenAI)."
+          "description": "API endpoint for the local and custom providers (e.g., http://localhost:11434/v1/chat/completions for Ollama). DeepSeek and OpenAI always use their official address.",
+          "scope": "application"
         },
         "schemaAI.llmModel": {
           "type": "string",
           "default": "llama3",
-          "description": "Model name for AI license explanations (e.g., llama3, mistral, gpt-4o-mini)."
+          "description": "Model name for AI license explanations (e.g., llama3, deepseek-flash, gpt-4o-mini).",
+          "scope": "application"
         },
         "schemaAI.llmLocale": {
           "type": "string",
@@ -173,6 +177,16 @@
       {
         "command": "schemaAI.switchLLMProvider",
         "title": "Switch AI Provider (Local / Cloud API)",
+        "category": "SchemAI"
+      },
+      {
+        "command": "schemaAI.setLlmApiKey",
+        "title": "Set AI API Key",
+        "category": "SchemAI"
+      },
+      {
+        "command": "schemaAI.removeLlmApiKey",
+        "title": "Remove AI API Key",
         "category": "SchemAI"
       }
     ],

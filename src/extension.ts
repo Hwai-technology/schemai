@@ -17,8 +17,10 @@ import { offerWorkspaceLicense } from './config/workspaceLicense';
 import { AnalysisOutcome, AnalysisPipeline } from './core/analysisPipeline';
 import { presentAnalysisStatus } from './core/analysisStatusPresenter';
 import { HistoryManager } from './history/historyManager';
-import { HistoryStorage, HISTORY_STORAGE_KEY } from './history/historyStorage';
-import { LLMService } from './llm/llmService';
+import { HistoryStorage, HISTORY_STORAGE_KEY, IAuditRecord } from './history/historyStorage';
+import { CodeCache } from './llm/codeCache';
+import { removeLlmApiKey, setLlmApiKey } from './llm/llmCommands';
+import { ExplanationResult, LLMProviderType, LLMService } from './llm/llmService';
 import { createNodeHttpRequester } from './network/httpRequester';
 import { RateLimitHandler } from './network/rateLimitHandler';
 import { SchemAIQuickFixProvider, IGNORE_ALERT_COMMAND } from './quickfix/codeActionProvider';
@@ -89,13 +91,25 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
   const historyStorage = new HistoryStorage(context.workspaceState);
   const historyManager = new HistoryManager(historyStorage, diagnosticsManager);
   const llmService = new LLMService(secretStorage);
+  const analysedCode = new CodeCache();
+  const explainRecord = (record: IAuditRecord): Promise<ExplanationResult> =>
+    llmService.explainRisk(
+      analysedCode.get(record.id),
+      record.license ?? '',
+      vs.workspace?.getConfiguration
+        ? SettingsManager.getProjectLicense(vs.workspace.getConfiguration('schemaAI'))
+        : undefined
+    );
+
+  const keyCommandDeps = { window: vs.window, secrets: secretStorage };
 
   let sidebarProvider: SchemAISidebarViewProvider | undefined;
   if (vs.window?.registerWebviewViewProvider) {
     sidebarProvider = new SchemAISidebarViewProvider(
       historyManager,
       llmService,
-      context.extensionUri
+      context.extensionUri,
+      explainRecord
     );
     context.subscriptions.push(
       vs.window.registerWebviewViewProvider(SchemAISidebarViewProvider.viewType, sidebarProvider)
@@ -153,24 +167,21 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
           void vs.window.showInformationMessage('SchemAI: Alert restored.');
         }
       }),
-      vs.commands.registerCommand('schemaAI.explainRiskWithAI', async () => {
+      // `recordId` comes from a risk warning; menus pass a Uri and the palette nothing.
+      vs.commands.registerCommand('schemaAI.explainRiskWithAI', async (recordId?: unknown) => {
         const records = historyManager.getRecords();
         if (records.length === 0) {
           void vs.window.showInformationMessage('SchemAI: No audit detections recorded yet to explain.');
           return;
         }
-        const latest = records[records.length - 1];
-        const snippetPreview = `// File: ${latest.filePath}\n// Reason: ${latest.reason}`;
+        const record = records.find((r) => r.id === recordId) ?? records[records.length - 1];
         void vs.window.withProgress(
           {
             location: vs.ProgressLocation?.Notification ?? 15,
-            title: `SchemAI: Analyzing ${latest.license || 'License'} Risk with AI...`
+            title: `SchemAI: Analyzing ${record.license || 'License'} Risk with AI...`
           },
           async () => {
-            const explanation = await llmService.explainRisk(
-              snippetPreview,
-              latest.license || 'GPL-3.0'
-            );
+            const explanation = await explainRecord(record);
             if (sidebarProvider) {
               (sidebarProvider as any).currentExplanation = explanation;
               sidebarProvider.updateView();
@@ -203,8 +214,15 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
               model: 'local-model'
             },
             {
+              label: '$(cloud) DeepSeek',
+              description: 'api.deepseek.com - Needs an API key. A fragment of your code is sent to servers in China',
+              provider: 'deepseek',
+              endpoint: 'https://api.deepseek.com/chat/completions',
+              model: 'deepseek-flash'
+            },
+            {
               label: '$(cloud) OpenAI Cloud API',
-              description: 'api.openai.com - Cloud model (requires API key in SecretStorage)',
+              description: 'api.openai.com - Needs an API key. A fragment of your code is sent to OpenAI',
               provider: 'openai',
               endpoint: 'https://api.openai.com/v1/chat/completions',
               model: 'gpt-4o-mini'
@@ -228,8 +246,18 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
           void vs.window.showInformationMessage(
             `SchemAI: AI provider updated to ${choice.label} (${choice.model}).`
           );
+          sidebarProvider?.updateView();
+          if (await llmService.needsApiKey(choice.provider as LLMProviderType)) {
+            await setLlmApiKey(choice.provider as LLMProviderType, keyCommandDeps);
+          }
         }
-      })
+      }),
+      vs.commands.registerCommand('schemaAI.setLlmApiKey', () =>
+        setLlmApiKey(llmService.readConfig().provider, keyCommandDeps)
+      ),
+      vs.commands.registerCommand('schemaAI.removeLlmApiKey', () =>
+        removeLlmApiKey(llmService.readConfig().provider, keyCommandDeps)
+      )
     );
   }
 
@@ -338,7 +366,7 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
       )
     ).then(async (selection) => {
       if (selection === '🤖 Explain with AI') {
-        void vs.commands.executeCommand('schemaAI.explainRiskWithAI');
+        void vs.commands.executeCommand('schemaAI.explainRiskWithAI', recordId);
       } else if (selection === '👁️ View Risk Card') {
         riskCardPanel.show(
           {
@@ -455,7 +483,9 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
 
     const records = [];
     for (const alert of alerts) {
-      records.push(await historyManager.record(alert));
+      const record = await historyManager.record(alert);
+      analysedCode.remember(record.id, item.text);
+      records.push(record);
     }
     sidebarProvider?.updateView();
 
