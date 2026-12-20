@@ -63,6 +63,9 @@ export interface AnalyzeOptions {
 /** At most this many matched repositories get their license fetched per analysis. */
 export const MAX_LICENSED_MATCHES = 3;
 
+/** At most this many matches above the threshold get their repository metadata read. */
+export const MAX_METADATA_CANDIDATES = 5;
+
 const normalise = (license: string): string => license.trim().toUpperCase();
 
 const countNonEmptyLines = (text: string): number =>

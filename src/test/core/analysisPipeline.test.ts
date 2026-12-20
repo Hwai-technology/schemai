@@ -4,7 +4,7 @@ import {
   AnalysisPipeline,
   AnalysisPipelineDeps,
   CandidateSearch,
-  MAX_LICENSED_MATCHES
+  MAX_METADATA_CANDIDATES
 } from '../../core/analysisPipeline';
 import type { ProjectPolicy } from '../../config/configManager';
 import { DEFAULT_ALLOWED_LICENSES, DEFAULT_RESTRICTED_LICENSES } from '../../config/configManager';
@@ -12,7 +12,7 @@ import { NO_LICENSE_LABEL, UNKNOWN_LICENSE_LABEL } from '../../licenses/licenseD
 import { AuthenticationError, GitHubApiError, NetworkError, RateLimitError } from '../../network/errors';
 import { RateLimitHandler } from '../../network/rateLimitHandler';
 import type { SearchCandidateContent } from '../../search/similarity';
-import { LicenseInfo, NO_LICENSE, UNKNOWN_LICENSE } from '../../types';
+import { LicenseInfo, NO_LICENSE, RepositoryInfo, UNKNOWN_LICENSE } from '../../types';
 
 const LEGAL_NOTICE_FRAGMENT = 'does not replace legal advice';
 
@@ -59,15 +59,27 @@ const candidate = (repository: string, content: string, path = 'src/checksum.ts'
   content
 });
 
+/** Fork flag and stars of a repository, or the error its metadata lookup fails with. */
+interface FakeRepository {
+  fork?: boolean;
+  stars?: number;
+  error?: Error;
+}
+
 class FakeSearch implements CandidateSearch {
   public readonly searchQueries: string[] = [];
+  /** GET /repos/{owner}/{repo}: license, fork flag and stars. */
+  public readonly repositoryRequests: string[] = [];
+  /** GET /repos/{owner}/{repo}/license: only when the metadata of a repository could not be read. */
   public readonly licenseRequests: string[] = [];
   public searchError?: Error;
+  /** Every repository lookup (metadata and license) fails with it. */
   public licenseError?: Error;
 
   public constructor(
     public candidates: SearchCandidateContent[] = [],
-    public licenses: Record<string, LicenseInfo> = {}
+    public licenses: Record<string, LicenseInfo> = {},
+    public repositories: Record<string, FakeRepository> = {}
   ) {}
 
   public async searchCandidates(query: string): Promise<readonly SearchCandidateContent[]> {
@@ -78,16 +90,33 @@ class FakeSearch implements CandidateSearch {
     return this.candidates;
   }
 
+  public async fetchRepositoryInfo(fullName: string): Promise<RepositoryInfo> {
+    this.repositoryRequests.push(fullName);
+    const repository = this.repositories[fullName] ?? {};
+    if (this.licenseError ?? repository.error) {
+      throw this.licenseError ?? repository.error;
+    }
+    return {
+      license: this.licenseOf(fullName),
+      fork: repository.fork ?? false,
+      stargazersCount: repository.stars ?? 0
+    };
+  }
+
   public async fetchRepositoryLicense(fullName: string): Promise<LicenseInfo> {
     this.licenseRequests.push(fullName);
     if (this.licenseError) {
       throw this.licenseError;
     }
-    return this.licenses[fullName] ?? { spdxId: NO_LICENSE, name: NO_LICENSE_LABEL };
+    return this.licenseOf(fullName);
   }
 
   public get networkCalls(): number {
-    return this.searchQueries.length + this.licenseRequests.length;
+    return this.searchQueries.length + this.repositoryRequests.length + this.licenseRequests.length;
+  }
+
+  private licenseOf(fullName: string): LicenseInfo {
+    return this.licenses[fullName] ?? { spdxId: NO_LICENSE, name: NO_LICENSE_LABEL };
   }
 }
 
@@ -182,7 +211,7 @@ describe('AnalysisPipeline (HU-07: search -> similarity -> repo license -> risk)
       const outcome = await pipeline.analyze(FRAGMENT, 'typescript');
 
       assert.strictEqual(outcome.status, 'ok');
-      assert.deepStrictEqual(search.licenseRequests, ['gnu/checksum-tools']);
+      assert.deepStrictEqual(search.repositoryRequests, ['gnu/checksum-tools']);
       assert.strictEqual(outcome.findings.length, 1);
       const [finding] = outcome.findings;
       assert.strictEqual(finding.severity, 'high');
@@ -219,6 +248,7 @@ describe('AnalysisPipeline (HU-07: search -> similarity -> repo license -> risk)
       const outcome = await setup(search).pipeline.analyze(FRAGMENT, 'typescript');
 
       assert.deepStrictEqual(outcome, { status: 'ok', findings: [] });
+      assert.deepStrictEqual(search.repositoryRequests, []);
       assert.deepStrictEqual(search.licenseRequests, []);
     });
 
@@ -270,7 +300,7 @@ describe('AnalysisPipeline (HU-07: search -> similarity -> repo license -> risk)
       assert.ok(finding.reason.includes(LEGAL_NOTICE_FRAGMENT), finding.reason);
     });
 
-    it(`makes at most 1 search call and ${MAX_LICENSED_MATCHES} license calls, keeping the best matches first`, async () => {
+    it(`makes 1 search call and reads the metadata of at most ${MAX_METADATA_CANDIDATES} matches, the most similar ones`, async () => {
       const partial = (lines: number) => FRAGMENT_LINES.slice(0, lines).join('\n');
       const search = new FakeSearch(
         [
@@ -278,36 +308,42 @@ describe('AnalysisPipeline (HU-07: search -> similarity -> repo license -> risk)
           candidate('r/full', FRAGMENT),
           candidate('r/nine', partial(9)),
           candidate('r/eight', partial(8)),
-          candidate('r/six', partial(6))
+          candidate('r/six', partial(6)),
+          candidate('r/five', partial(5)),
+          candidate('r/two', partial(2))
         ],
         {
           'r/full': { spdxId: 'GPL-3.0' },
           'r/nine': { spdxId: 'MIT' },
           'r/eight': { spdxId: 'AGPL-3.0' },
           'r/seven': { spdxId: 'GPL-2.0' },
-          'r/six': { spdxId: 'GPL-2.0' }
+          'r/six': { spdxId: 'GPL-2.0' },
+          'r/five': { spdxId: 'GPL-2.0' }
         }
       );
 
-      const outcome = await setup(search, { threshold: 0.1 }).pipeline.analyze(FRAGMENT, 'ts');
+      const outcome = await setup(search, { threshold: 0.3 }).pipeline.analyze(FRAGMENT, 'ts');
 
       assert.strictEqual(search.searchQueries.length, 1);
-      assert.strictEqual(search.licenseRequests.length, MAX_LICENSED_MATCHES);
-      assert.deepStrictEqual(outcome.findings.map((f) => f.sourceRepo), ['r/full', 'r/nine', 'r/eight']);
-      const similarities = outcome.findings.map((f) => f.similarity);
-      assert.deepStrictEqual([...similarities].sort((a, b) => b - a), similarities);
+      assert.strictEqual(search.repositoryRequests.length, MAX_METADATA_CANDIDATES);
+      assert.deepStrictEqual(
+        [...search.repositoryRequests].sort(),
+        ['r/eight', 'r/full', 'r/nine', 'r/seven', 'r/six'],
+        'the 5 most similar matches above the threshold; r/two is below it and r/five is 6th'
+      );
+      assert.deepStrictEqual(search.licenseRequests, [], 'the license comes with the repository metadata');
+      assert.deepStrictEqual(outcome.findings.map((f) => f.sourceRepo), ['r/full'], 'same stars: the most similar wins');
     });
 
-    it('fetches the license of a repository only once when several of its files match', async () => {
+    it('reads the metadata of a repository only once when several of its files match', async () => {
       const search = new FakeSearch(
         [candidate('gnu/tools', FRAGMENT, 'a.ts'), candidate('gnu/tools', FRAGMENT, 'b.ts'), candidate('acme/lib', FRAGMENT)],
         { 'gnu/tools': { spdxId: 'GPL-3.0' }, 'acme/lib': { spdxId: 'MIT' } }
       );
 
-      const outcome = await setup(search).pipeline.analyze(FRAGMENT, 'ts');
+      await setup(search).pipeline.analyze(FRAGMENT, 'ts');
 
-      assert.deepStrictEqual(search.licenseRequests.sort(), ['acme/lib', 'gnu/tools']);
-      assert.deepStrictEqual(outcome.findings.map((f) => f.sourceRepo).sort(), ['acme/lib', 'gnu/tools']);
+      assert.deepStrictEqual([...search.repositoryRequests].sort(), ['acme/lib', 'gnu/tools']);
     });
 
     it('returns ok with no findings when GitHub found nothing', async () => {
@@ -535,5 +571,101 @@ describe('AnalysisPipeline: manual analyses work on any size (Analyze Selection 
     const { pipeline, search } = setup(new FakeSearch([]));
     assert.strictEqual((await pipeline.analyze('  \n\n ', 'ts', { ignoreMinLines: true })).status, 'too-short');
     assert.strictEqual(search.networkCalls, 0);
+  });
+});
+
+describe('AnalysisPipeline: the canonical source wins over repositories that vendored the code (acceptance bug 5)', () => {
+  const EXPRESS_LINES = [
+    'res.sendFile = function sendFile(path, options, callback) {',
+    '  var done = callback;',
+    '  var req = this.req;',
+    '  var res = this;',
+    '  var next = req.next;',
+    '  var opts = options || {};',
+    "  if (!path) { throw new TypeError('path argument is required to res.sendFile'); }",
+    "  if (typeof path !== 'string') { throw new TypeError('path must be a string to res.sendFile'); }",
+    '  if (!opts.root && !isAbsolute(path)) { throw new TypeError(\'path must be absolute or specify root\'); }',
+    '  var pathname = encodeURI(path);',
+    '  var file = send(req, pathname, opts);',
+    '  sendfile(res, file, opts, function (err) { if (done) return done(err); next(err); });',
+    '};'
+  ];
+  const EXPRESS = EXPRESS_LINES.join('\n');
+  const STAR_DEFENDERS = 'Eric-Gurt/StarDefenders2D';
+  const EXPRESS_REPO = 'expressjs/express';
+
+  it('picks expressjs/express (MIT, 65000 stars) over StarDefenders2D (GPL-3.0, 3 stars) at the same similarity', async () => {
+    const search = new FakeSearch(
+      [candidate(STAR_DEFENDERS, EXPRESS, 'node_modules/express/lib/response.js'), candidate(EXPRESS_REPO, EXPRESS, 'lib/response.js')],
+      { [STAR_DEFENDERS]: { spdxId: 'GPL-3.0' }, [EXPRESS_REPO]: { spdxId: 'MIT' } },
+      { [STAR_DEFENDERS]: { fork: false, stars: 3 }, [EXPRESS_REPO]: { fork: false, stars: 65000 } }
+    );
+
+    const outcome = await setup(search).pipeline.analyze(EXPRESS, 'javascript');
+
+    assert.strictEqual(outcome.status, 'ok');
+    assert.strictEqual(outcome.findings.length, 1, 'one canonical source per fragment');
+    const [finding] = outcome.findings;
+    assert.strictEqual(finding.sourceRepo, EXPRESS_REPO);
+    assert.strictEqual(finding.license, 'MIT');
+    assert.strictEqual(finding.severity, 'low');
+    assert.strictEqual(finding.similarity, 1);
+  });
+
+  it('prefers a non-fork over a fork, even when the fork has more stars', async () => {
+    const search = new FakeSearch(
+      [candidate('someone/express-fork', EXPRESS), candidate(EXPRESS_REPO, EXPRESS)],
+      { 'someone/express-fork': { spdxId: 'GPL-3.0' }, [EXPRESS_REPO]: { spdxId: 'MIT' } },
+      { 'someone/express-fork': { fork: true, stars: 90000 }, [EXPRESS_REPO]: { fork: false, stars: 65000 } }
+    );
+
+    const outcome = await setup(search).pipeline.analyze(EXPRESS, 'javascript');
+
+    assert.deepStrictEqual(outcome.findings.map((f) => f.sourceRepo), [EXPRESS_REPO]);
+  });
+
+  it('breaks a tie of fork flag and stars with the similarity', async () => {
+    const nearly = [...EXPRESS_LINES.slice(0, 11), '};'].join('\n');
+    const search = new FakeSearch(
+      [candidate('b/nearly', nearly), candidate('a/exact', EXPRESS)],
+      { 'b/nearly': { spdxId: 'MIT' }, 'a/exact': { spdxId: 'GPL-3.0' } },
+      { 'b/nearly': { stars: 10 }, 'a/exact': { stars: 10 } }
+    );
+
+    const outcome = await setup(search, { threshold: 0.5 }).pipeline.analyze(EXPRESS, 'javascript');
+
+    assert.deepStrictEqual(outcome.findings.map((f) => f.sourceRepo), ['a/exact']);
+  });
+
+  it('keeps a candidate whose metadata failed, ranked by similarity only (its license read on its own)', async () => {
+    const nearly = [...EXPRESS_LINES.slice(0, 11), '};'].join('\n');
+    const search = new FakeSearch(
+      [candidate('popular/nearly', nearly), candidate('origin/exact', EXPRESS)],
+      { 'popular/nearly': { spdxId: 'MIT' }, 'origin/exact': { spdxId: 'GPL-3.0' } },
+      { 'popular/nearly': { stars: 50000 }, 'origin/exact': { error: new GitHubApiError(500) } }
+    );
+
+    const outcome = await setup(search, { threshold: 0.5 }).pipeline.analyze(EXPRESS, 'javascript');
+
+    assert.strictEqual(outcome.status, 'ok');
+    assert.deepStrictEqual(outcome.findings.map((f) => f.sourceRepo), ['origin/exact'], 'the most similar keeps its place');
+    assert.strictEqual(outcome.findings[0].license, 'GPL-3.0');
+    assert.deepStrictEqual(search.licenseRequests, ['origin/exact']);
+  });
+
+  it('falls back to the similarity order when no metadata can be read, never dropping the result', async () => {
+    const nearly = [...EXPRESS_LINES.slice(0, 11), '};'].join('\n');
+    const failing = { error: new GitHubApiError(502) };
+    const search = new FakeSearch(
+      [candidate('b/nearly', nearly), candidate('a/exact', EXPRESS)],
+      { 'b/nearly': { spdxId: 'MIT' }, 'a/exact': { spdxId: 'GPL-3.0' } },
+      { 'b/nearly': failing, 'a/exact': failing }
+    );
+
+    const outcome = await setup(search, { threshold: 0.5 }).pipeline.analyze(EXPRESS, 'javascript');
+
+    assert.strictEqual(outcome.status, 'ok');
+    assert.deepStrictEqual(outcome.findings.map((f) => f.sourceRepo), ['a/exact']);
+    assert.strictEqual(outcome.findings[0].severity, 'high');
   });
 });

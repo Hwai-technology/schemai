@@ -2,7 +2,7 @@ import { LicenseDetector, NO_LICENSE_LABEL, UNKNOWN_LICENSE_LABEL } from '../lic
 import { AuthenticationError, GitHubApiError, NetworkError, RateLimitError } from '../network/errors';
 import type { HttpRequester, HttpResponse } from '../network/httpRequester';
 import { RateLimitHandler } from '../network/rateLimitHandler';
-import { LicenseInfo, NO_LICENSE, SourceMatch, UNKNOWN_LICENSE } from '../types';
+import { LicenseInfo, NO_LICENSE, RepositoryInfo, SourceMatch, UNKNOWN_LICENSE } from '../types';
 import { buildSearchQuery } from './searchQuery';
 import type { SearchCandidateContent } from './similarity';
 
@@ -127,6 +127,10 @@ export class GitHubSearchClient {
         this.licenseCache.set(key, pending);
         pending.catch(() => this.licenseCache.delete(key));
         return pending;
+    }
+
+    public fetchRepositoryInfo(_fullName: string): Promise<RepositoryInfo> {
+        return Promise.reject(new Error('not implemented'));
     }
 
     private async requestRepositoryLicense(fullName: string): Promise<LicenseInfo> {
