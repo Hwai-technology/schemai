@@ -66,6 +66,9 @@ interface WebviewViewProviderLike {
 /** Webview view providers the extension registered (the SchemAI Dashboard). */
 const webviewViewProviders: WebviewViewProviderLike[] = [];
 
+/** HTML of the Dashboard the last openDashboard() rendered. */
+let lastDashboardHtml = '';
+
 /** Opens the SchemAI Dashboard and returns a function that posts a message from its page. */
 const openDashboard = (): ((message: unknown) => Promise<void>) => {
   let listener: ((message: unknown) => unknown) | undefined;
@@ -83,6 +86,7 @@ const openDashboard = (): ((message: unknown) => Promise<void>) => {
   };
   assert.strictEqual(webviewViewProviders.length, 1, 'the dashboard provider is registered');
   webviewViewProviders[0].resolveWebviewView(view, {}, { isCancellationRequested: false });
+  lastDashboardHtml = view.webview.html;
   return async (message: unknown) => {
     await listener?.(message);
   };
@@ -239,6 +243,8 @@ const fakeVsCode: any = {
 };
 
 const UNKNOWN_DOCUMENT = 'file:///unknown';
+/** Version in the fake context.extension.packageJSON: deliberately not the real one. */
+const TEST_EXTENSION_VERSION = '9.8.7-test';
 
 const PLAIN_CODE = [
   'export function computeRollingChecksum(payloadBuffer: Uint8Array, windowSize: number): number {',
@@ -306,6 +312,7 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
     const context = {
       subscriptions: [],
       extensionUri: { toString: () => 'file:///ext', fsPath: '/ext' },
+      extension: { packageJSON: { version: TEST_EXTENSION_VERSION } },
       secrets: {
         get: async () => undefined,
         store: async () => undefined,
@@ -383,6 +390,37 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
 
     assert.ok(html.includes('GPL-3.0'), html);
     assert.ok(!html.includes('<dt>Path</dt>'), html);
+  });
+
+  describe('Dashboard version badge (acceptance bug 7)', () => {
+    const renderDashboard = (version?: string): string => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { SchemAISidebarViewProvider } = require('../../views/sidebarViewProvider');
+      const historyManager = { onHistoryChanged: () => ({ dispose: () => undefined }), getRecords: () => [] };
+      const provider = new SchemAISidebarViewProvider(historyManager, undefined, undefined, undefined, undefined, version);
+      const view = { webview: { options: {}, html: '', asWebviewUri: (u: unknown) => u, onDidReceiveMessage: () => ({ dispose: () => undefined }) } };
+      provider.resolveWebviewView(view, {}, {});
+      return view.webview.html;
+    };
+
+    it('shows the version it was given, not a hard-coded one', () => {
+      const html = renderDashboard('1.2.3');
+
+      assert.ok(html.includes('<div class="version-pill">v1.2.3</div>'), html);
+      assert.ok(!html.includes('v3.0.1'), 'no hard-coded version');
+    });
+
+    it('shows no version badge when the version is unknown', () => {
+      const html = renderDashboard(undefined);
+
+      assert.ok(!html.includes('class="version-pill"'), 'no badge rather than a wrong version');
+    });
+
+    it('activate() passes context.extension.packageJSON.version to the Dashboard', () => {
+      openDashboard();
+
+      assert.ok(lastDashboardHtml.includes(`<div class="version-pill">v${TEST_EXTENSION_VERSION}</div>`), lastDashboardHtml);
+    });
   });
 
   describe('Dashboard "Details" opens the risk card of that record (acceptance bug 6)', () => {
