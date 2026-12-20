@@ -198,10 +198,9 @@ describe('PasteMonitor: one paste is reported once, however many change events i
     return { clock, detected, monitor };
   };
 
-  it('ignores the same insertion fired again and an editor re-indenting the pasted lines', async () => {
+  it('ignores an editor re-indenting the pasted lines right after the paste', async () => {
     const { detected, monitor } = setup();
 
-    await monitor.handleTextDocumentChange(change(text, createRange(0, 0, 0, 0)));
     await monitor.handleTextDocumentChange(change(text, createRange(0, 0, 0, 0)));
     // e.g. format on paste: the pasted lines are replaced by the same code, re-indented.
     const reindented = pasted.map((line) => `  ${line}`).join('\n');
@@ -209,6 +208,16 @@ describe('PasteMonitor: one paste is reported once, however many change events i
 
     assert.strictEqual(detected.length, 1);
     assert.deepStrictEqual(detected[0].range, createRange(0, 0, 38, pasted[38].length));
+  });
+
+  it('a re-indent after another edit is not a follow-up any more', async () => {
+    const { detected, monitor } = setup();
+
+    await monitor.handleTextDocumentChange(change(text, createRange(0, 0, 0, 0)));
+    await monitor.handleTextDocumentChange(change('x', createRange(40, 0, 40, 0)));
+    await monitor.handleTextDocumentChange(change(pasted.map((line) => `  ${line}`).join('\n'), createRange(0, 0, 38, pasted[38].length)));
+
+    assert.strictEqual(detected.length, 2);
   });
 
   it('still reports the same code pasted somewhere else, or pasted again later', async () => {

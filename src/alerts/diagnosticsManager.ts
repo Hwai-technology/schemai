@@ -62,6 +62,15 @@ export const rangesOverlap = (a: vscode.Range, b: vscode.Range): boolean =>
   (samePosition(a.start, b.start) && samePosition(a.end, b.end)) ||
   (isBefore(a.start, b.end) && isBefore(b.start, a.end));
 
+/** Same document, same range, same source and license: the same alert (ranges without positions never match). */
+const sameAlert = (a: AlertInput, b: AlertInput): boolean =>
+  Boolean(a.range?.start && a.range?.end && b.range?.start && b.range?.end) &&
+  a.uri.toString() === b.uri.toString() &&
+  samePosition(a.range.start, b.range.start) &&
+  samePosition(a.range.end, b.range.end) &&
+  a.sourceRepo === b.sourceRepo &&
+  a.license === b.license;
+
 const buildMessage = (alert: AlertInput): string =>
   `[SchemAI] ${alert.severity.toUpperCase()}: ${alert.reason}` +
   ` — License: ${alert.license} — Source: ${alert.sourceRepo}`;
@@ -100,11 +109,14 @@ export class DiagnosticsManager implements AlertLookup {
       return;
     }
 
-    const existing = this.collection.get(alert.uri) ?? [];
-    this.collection.set(alert.uri, [...existing, this.build(alert.range, buildMessage(alert), severity)]);
-
-    const key = alert.uri.toString();
-    this.alertsByDocument.set(key, [...(this.alertsByDocument.get(key) ?? []), alert]);
+    // The same alert reported again (the same code analysed again, a restore while it is shown)
+    // replaces the one shown: one alert never gives two diagnostics.
+    const alerts = [...this.getAlerts(alert.uri).filter((shown) => !sameAlert(shown, alert)), alert];
+    this.alertsByDocument.set(alert.uri.toString(), alerts);
+    this.collection.set(
+      alert.uri,
+      alerts.map((shown) => this.build(shown.range, buildMessage(shown), SEVERITY_BY_RISK[shown.severity] as number))
+    );
   }
 
   /** Matches by position: VS Code passes quick fixes a copy of the diagnostic range. */
