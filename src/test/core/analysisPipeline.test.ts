@@ -714,3 +714,33 @@ describe('assessLicense: the project\'s own license wins over the restricted lis
     assert.strictEqual(outcome.findings[0].severity, 'low');
   });
 });
+
+describe('AnalysisPipeline: similarity first; fork and stars only break near ties (review #85, Malyus20)', () => {
+  /** The fragment without its second line: 88% similar. */
+  const SIMILAR_88 = FRAGMENT_LINES.filter((_, index) => index !== 1).join('\n');
+
+  it('a 100% GPL-3.0 match with 40 stars beats an 88% MIT match with 50000 stars', async () => {
+    const search = new FakeSearch(
+      [candidate('big/similar', SIMILAR_88), candidate('small/original', FRAGMENT)],
+      { 'big/similar': { spdxId: 'MIT' }, 'small/original': { spdxId: 'GPL-3.0' } },
+      { 'big/similar': { stars: 50000 }, 'small/original': { stars: 40 } }
+    );
+
+    const outcome = await setup(search).pipeline.analyze(FRAGMENT, 'ts');
+
+    assert.ok(outcome.findings.length === 1 && Math.abs(outcome.findings[0].similarity - 1) < 1e-9);
+    assert.deepStrictEqual(outcome.findings.map((f) => [f.sourceRepo, f.license, f.severity]), [['small/original', 'GPL-3.0', 'high']]);
+  });
+
+  it('a 100% GPL-3.0 fork beats an 88% MIT non-fork with 1 star', async () => {
+    const search = new FakeSearch(
+      [candidate('mit/one-star', SIMILAR_88), candidate('gpl/fork', FRAGMENT)],
+      { 'mit/one-star': { spdxId: 'MIT' }, 'gpl/fork': { spdxId: 'GPL-3.0' } },
+      { 'mit/one-star': { fork: false, stars: 1 }, 'gpl/fork': { fork: true, stars: 0 } }
+    );
+
+    const outcome = await setup(search).pipeline.analyze(FRAGMENT, 'ts');
+
+    assert.deepStrictEqual(outcome.findings.map((f) => [f.sourceRepo, f.severity]), [['gpl/fork', 'high']]);
+  });
+});
