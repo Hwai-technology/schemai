@@ -402,6 +402,8 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
       const before = records().length;
       await runCheckLastPasted(GPL_CODE);
       await waitFor(() => records().length > before, 'the audit record');
+      // The record is stored just before its code is kept; a user clicks long after both.
+      await new Promise((resolve) => setTimeout(resolve, 20));
       const record = records()[records().length - 1];
       state.shown = [];
 
@@ -791,6 +793,7 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
 
       await runCheckLastPasted(code);
       await waitFor(() => records().some((r) => r.sourceUrl === 'gnu/dashboard-details'), 'the audit record');
+      await new Promise((resolve) => setTimeout(resolve, 20));
       const record = records().find((r) => r.sourceUrl === 'gnu/dashboard-details');
       webviewPanels.forEach((panel) => {
         panel.webview.html = '';

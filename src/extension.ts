@@ -2,7 +2,7 @@ import type * as vscode from 'vscode';
 import { register as registerDiagnosticsManager, AlertInput } from './alerts/diagnosticsManager';
 import { register as registerEditorDecorator } from './alerts/editorDecorator';
 import { register as registerHoverProvider } from './alerts/hoverProvider';
-import { register as registerRiskCardPanel } from './alerts/riskCardPanel';
+import { register as registerRiskCardPanel, riskCardFromRecord } from './alerts/riskCardPanel';
 import { registerAnalysisCommands } from './analysis/commands';
 import { AnalysisQueue, createPasteAnalysisHandler, DO_NOT_CACHE, QueuedAnalysisItem } from './analysis/analysisQueue';
 import { CodeAnalyzer } from './analysis/codeAnalyzer';
@@ -109,7 +109,12 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
       historyManager,
       llmService,
       context.extensionUri,
-      explainRecord
+      explainRecord,
+      (record) => {
+        // The code is kept in memory only: an older record gets its card without it.
+        const code = analysedCode.get(record.id);
+        riskCardPanel.show(riskCardFromRecord(record), code ? { text: code } : undefined);
+      }
     );
     context.subscriptions.push(
       vs.window.registerWebviewViewProvider(SchemAISidebarViewProvider.viewType, sidebarProvider)
@@ -380,12 +385,7 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
               similarity: alert.similarity ?? 0
             }
           },
-          {
-            text: item.text,
-            languageId: item.languageId || 'plaintext',
-            uri: alert.uri,
-            range: alert.range
-          }
+          { text: item.text }
         );
       } else if (selection === '🛡️ Ignore Alert') {
         await historyManager.markFalsePositive(recordId);

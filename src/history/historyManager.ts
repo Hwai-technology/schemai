@@ -54,7 +54,10 @@ export class HistoryManager {
       license: alert.license,
       riskLevel: alert.severity,
       reason: alert.reason,
-      reviewStatus: 'PENDING'
+      reviewStatus: 'PENDING',
+      similarity: alert.similarity,
+      sourcePath: alert.sourcePath,
+      sourceLink: alert.sourceUrl
     };
     await this.storage.add(record);
     this.activeAlerts.set(record.id, alert);

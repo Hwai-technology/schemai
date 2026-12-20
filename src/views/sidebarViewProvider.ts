@@ -21,7 +21,9 @@ export class SchemAISidebarViewProvider implements vscode.WebviewViewProvider {
     private readonly historyManager: HistoryManager,
     private readonly llmService?: LLMService,
     private readonly extensionUri?: vscode.Uri,
-    private readonly explainRecord?: (record: IAuditRecord) => Promise<ExplanationResult>
+    private readonly explainRecord?: (record: IAuditRecord) => Promise<ExplanationResult>,
+    /** Opens the risk card of a record ("Details" in Recent Detections). */
+    private readonly openRecord?: (record: IAuditRecord) => void
   ) {
     this.historyManager.onHistoryChanged(() => {
       this.updateView();
@@ -70,7 +72,9 @@ export class SchemAISidebarViewProvider implements vscode.WebviewViewProvider {
         } else if (data.command === 'openEntry' && data.id) {
           const history = this.historyManager.getRecords();
           const entry = history.find((e) => e.id === data.id);
-          if (entry) {
+          if (entry && this.openRecord) {
+            this.openRecord(entry);
+          } else if (entry) {
             const detail = `License: ${entry.license || 'Unknown'} | Risk: ${entry.riskLevel}\nSource: ${entry.sourceUrl || 'N/A'}\nReason: ${entry.reason}`;
             void vscode.window.showInformationMessage(`SchemAI Audit [${entry.id}]: ${detail}`);
           }
