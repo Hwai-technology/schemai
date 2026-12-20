@@ -6,7 +6,7 @@ import { AuthenticationError, GitHubApiError, NetworkError, RateLimitError } fro
 import type { RateLimitResponse, RateLimitResult } from '../network/rateLimitHandler';
 import { hasEnoughDistinctiveCode } from '../search/searchQuery';
 import { SearchCandidateContent, SimilarityCalculator } from '../search/similarity';
-import { LicenseInfo, NO_LICENSE, RiskSeverity, SourceMatch, UNKNOWN_LICENSE } from '../types';
+import { LicenseInfo, NO_LICENSE, RepositoryInfo, RiskSeverity, SourceMatch, UNKNOWN_LICENSE } from '../types';
 
 export type AnalysisStatus = 'ok' | 'not-signed-in' | 'too-short' | 'rate-limited' | 'offline' | 'not-checked';
 
@@ -36,6 +36,9 @@ export interface AnalysisOutcome {
 /** The part of GitHubSearchClient the pipeline uses. */
 export interface CandidateSearch {
   searchCandidates(query: string, maxResults?: number): Promise<readonly SearchCandidateContent[]>;
+  /** License, fork flag and stars of a repository (GET /repos/{owner}/{repo}). */
+  fetchRepositoryInfo(fullName: string): Promise<RepositoryInfo>;
+  /** Only for a repository whose metadata could not be read. */
   fetchRepositoryLicense(fullName: string): Promise<LicenseInfo>;
 }
 
@@ -60,10 +63,7 @@ export interface AnalyzeOptions {
   readonly ignoreMinLines?: boolean;
 }
 
-/** At most this many matched repositories get their license fetched per analysis. */
-export const MAX_LICENSED_MATCHES = 3;
-
-/** At most this many matches above the threshold get their repository metadata read. */
+/** At most this many matches above the threshold (the most similar) get their repository metadata read. */
 export const MAX_METADATA_CANDIDATES = 5;
 
 const normalise = (license: string): string => license.trim().toUpperCase();
@@ -132,13 +132,46 @@ const bestPerRepository = (matches: readonly SourceMatch[]): SourceMatch[] => {
   });
 };
 
+/** A match and, when GitHub answered, the metadata of its repository. */
+interface RankedMatch {
+  readonly match: SourceMatch;
+  readonly info?: RepositoryInfo;
+}
+
+/** Canonical first: non-fork, then most stars, then most similar. */
+const compareCanonical = (a: Required<RankedMatch>, b: Required<RankedMatch>): number =>
+  Number(a.info.fork) - Number(b.info.fork) ||
+  b.info.stargazersCount - a.info.stargazersCount ||
+  b.match.similarity - a.match.similarity;
+
+/**
+ * Orders matches (given most similar first) so the canonical origin of the
+ * code comes first: a repository that vendors or forks code usually has the
+ * same similarity as the original, but the original is not a fork and has
+ * more stars. Matches without metadata keep their place (similarity order);
+ * only the matches with metadata are reordered among themselves.
+ */
+const canonicalOrder = (matches: readonly RankedMatch[]): RankedMatch[] => {
+  const withInfo = matches.filter((ranked): ranked is Required<RankedMatch> => ranked.info !== undefined);
+  const sorted = [...withInfo].sort(compareCanonical);
+  let next = 0;
+  return matches.map((ranked) => (ranked.info ? sorted[next++] : ranked));
+};
+
+/** Errors after which asking GitHub about other repositories cannot help. */
+const stopsTheAnalysis = (error: unknown): boolean =>
+  error instanceof RateLimitError || error instanceof AuthenticationError;
+
 /**
  * Analyses a code fragment:
  * 1. too short -> nothing to do (manual analyses only skip empty text);
  * 2. an embedded license header -> reported as is, without network calls;
  * 3. fewer than 8 distinctive identifiers, or no query can be built -> not checked;
  * 4. otherwise GitHub code search -> similarity of each candidate file ->
- *    license of the best matching repositories -> risk for the user's policy.
+ *    canonical source among the matches above the threshold (see
+ *    canonicalOrder) -> its license -> risk for the user's policy. One
+ *    fragment gives at most one finding: copies of the same code in other
+ *    repositories are not separate sources.
  *
  * When GitHub cannot be asked (signed out, rate limited, offline) the status
  * says so: it is never reported as "no matches". Settings and policy are read
@@ -212,25 +245,58 @@ export class AnalysisPipeline {
       }))
     );
     const threshold = this.deps.getThreshold();
-    const best = bestPerRepository(matches.filter((match) => match.similarity >= threshold))
-      .slice(0, MAX_LICENSED_MATCHES);
+    const candidates = bestPerRepository(matches.filter((match) => match.similarity >= threshold))
+      .slice(0, MAX_METADATA_CANDIDATES);
+    if (candidates.length === 0) {
+      return [];
+    }
 
-    const licenses = await Promise.all(
-      best.map((match) => this.deps.search.fetchRepositoryLicense(match.repository))
+    const lookups = await Promise.allSettled(
+      candidates.map((match) => this.deps.search.fetchRepositoryInfo(match.repository))
     );
-    const policy = this.deps.getPolicy();
+    const stopped = lookups.find(
+      (lookup): lookup is PromiseRejectedResult => lookup.status === 'rejected' && stopsTheAnalysis(lookup.reason)
+    );
+    if (stopped && lookups.every((lookup) => lookup.status === 'rejected')) {
+      throw stopped.reason;
+    }
 
-    return best.map((match, index) => {
-      const { severity, reason } = assessLicense(licenses[index].spdxId, policy, match.repository);
-      return {
-        severity,
-        license: displayLicense(licenses[index].spdxId),
-        sourceRepo: match.repository,
-        sourceUrl: match.url,
-        similarity: match.similarity,
-        reason
-      };
-    });
+    const ranked = canonicalOrder(
+      candidates.map((match, index) => {
+        const lookup = lookups[index];
+        return { match, info: lookup.status === 'fulfilled' ? lookup.value : undefined };
+      })
+    );
+
+    // The first source whose license is known is reported; a source whose metadata
+    // failed gets its license on its own, and is skipped only if that fails too.
+    let firstError: unknown;
+    for (const { match, info } of ranked) {
+      let license: LicenseInfo;
+      try {
+        license = info?.license ?? (await this.deps.search.fetchRepositoryLicense(match.repository));
+      } catch (error) {
+        if (stopsTheAnalysis(error)) {
+          throw error;
+        }
+        firstError = firstError ?? error;
+        continue;
+      }
+      return [this.toFinding(match, license)];
+    }
+    throw firstError;
+  }
+
+  private toFinding(match: SourceMatch, license: LicenseInfo): Finding {
+    const { severity, reason } = assessLicense(license.spdxId, this.deps.getPolicy(), match.repository);
+    return {
+      severity,
+      license: displayLicense(license.spdxId),
+      sourceRepo: match.repository,
+      sourceUrl: match.url,
+      similarity: match.similarity,
+      reason
+    };
   }
 
   /** A session that cannot be read (getSession rejects) counts as signed out, so the user is told. */

@@ -415,8 +415,10 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
     const github = {
       /** Repository -> [path, file content] returned by the code search and the contents API. */
       files: new Map<string, { path: string; content: string }>(),
-      /** Repository -> SPDX id from /repos/{repo}/license (absent: 404). */
+      /** Repository -> SPDX id from /repos/{repo} and /repos/{repo}/license (absent: 404). */
       licenses: new Map<string, string>(),
+      /** Repository -> stargazers_count and fork flag from /repos/{repo} (default: 0 stars, not a fork). */
+      metadata: new Map<string, { stars?: number; fork?: boolean }>(),
       /** Repositories the next code search returns. */
       searchResults: [] as string[],
       offline: false,
@@ -438,6 +440,22 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
           };
         });
         return { status: 200, body: JSON.stringify({ total_count: items.length, items }) };
+      }
+      const repository = /^\/repos\/([^/]+\/[^/]+)$/.exec(url.pathname);
+      if (repository) {
+        const name = decodeURIComponent(repository[1]);
+        const spdx = github.licenses.get(name);
+        if (!spdx) {
+          return { status: 404, body: '{"message":"Not Found"}' };
+        }
+        const meta = github.metadata.get(name) ?? {};
+        const body = {
+          full_name: name,
+          fork: meta.fork ?? false,
+          stargazers_count: meta.stars ?? 0,
+          license: { key: spdx.toLowerCase(), name: spdx, spdx_id: spdx }
+        };
+        return { status: 200, body: JSON.stringify(body) };
       }
       const license = /^\/repos\/([^/]+\/[^/]+)\/license$/.exec(url.pathname);
       if (license) {
@@ -545,6 +563,7 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
       state.session = { accessToken: 'test-session', account: { label: 'tester' } };
       github.files.clear();
       github.licenses.clear();
+      github.metadata.clear();
       github.searchResults = [];
       github.offline = false;
       github.requests = [];
@@ -565,21 +584,33 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
     });
 
     it('"Explain with AI" on a warning explains that alert, not the last one recorded (P11)', async () => {
-      const code = codeNamed('severalSources');
-      const file = { path: 'src/checksum.c', content: fileAround(code) };
-      for (const [repo, spdx] of [['gnu/several-sources', 'GPL-3.0'], ['mit/several-sources', 'MIT']]) {
-        github.files.set(repo, file);
-        github.licenses.set(repo, spdx);
-      }
-      github.searchResults = ['gnu/several-sources', 'mit/several-sources']; // MIT is recorded last
+      // One analysis gives one (canonical) source, so the GPL warning is answered only after
+      // a second analysis has recorded an MIT alert: the warning must still explain GPL.
+      const gplCode = codeNamed('severalSourcesGpl');
+      const mitCode = codeNamed('severalSourcesMit');
       // Without a key the provider is never called: the fixed summary names the explained license.
       state.config = { llmProvider: 'deepseek', llmLocale: 'en' };
-      state.answer = '🤖 Explain with AI';
       const explanation = () => state.shown.find((m) => m.message.includes('AI Explanation'))?.message;
       const originalExecute = fakeVsCode.commands.executeCommand;
+      const originalWarning = fakeVsCode.window.showWarningMessage;
+      let answerWarning: ((item: string) => void) | undefined;
       fakeVsCode.commands.executeCommand = async (id: string, ...args: unknown[]) => commands.get(id)?.(...args);
+      fakeVsCode.window.showWarningMessage = (message: string, ...items: string[]) => {
+        state.shown.push({ kind: 'warning', message, items });
+        return new Promise<string>((resolve) => {
+          answerWarning = resolve;
+        });
+      };
       try {
-        await runCheckLastPasted(code);
+        publish('gnu/several-sources', 'GPL-3.0', fileAround(gplCode));
+        await runCheckLastPasted(gplCode);
+        await waitFor(() => answerWarning !== undefined, 'the GPL warning');
+
+        publish('mit/several-sources', 'MIT', fileAround(mitCode));
+        await runCheckLastPasted(mitCode);
+        await waitFor(() => state.shown.some((m) => m.message.includes('mit/several-sources')), 'the MIT result');
+
+        answerWarning?.('🤖 Explain with AI');
         await waitFor(() => explanation() !== undefined, 'the explanation');
         assert.ok(explanation()?.includes('GPL-3.0 is a strong copyleft'), explanation());
 
@@ -590,7 +621,30 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
         assert.ok(explanation()?.includes('MIT is a permissive license'), explanation());
       } finally {
         fakeVsCode.commands.executeCommand = originalExecute;
+        fakeVsCode.window.showWarningMessage = originalWarning;
       }
+    });
+
+    it('reports the canonical source (expressjs/express, MIT) and not a repository that vendored it (acceptance bug 5)', async () => {
+      const code = codeNamed('sendFile');
+      const file = { path: 'lib/response.js', content: fileAround(code) };
+      github.files.set('Eric-Gurt/StarDefenders2D', { ...file, path: 'node_modules/express/lib/response.js' });
+      github.files.set('expressjs/express', file);
+      github.licenses.set('Eric-Gurt/StarDefenders2D', 'GPL-3.0');
+      github.licenses.set('expressjs/express', 'MIT');
+      github.metadata.set('Eric-Gurt/StarDefenders2D', { stars: 3 });
+      github.metadata.set('expressjs/express', { stars: 65000 });
+      github.searchResults = ['Eric-Gurt/StarDefenders2D', 'expressjs/express'];
+
+      await runCheckLastPasted(code);
+      await waitFor(() => state.shown.length > 0, 'the result message');
+
+      assert.deepStrictEqual(state.diagnostics.get(UNKNOWN_DOCUMENT) ?? [], [], 'MIT in an MIT project: no alert');
+      assert.ok(!state.shown.some((m) => m.kind === 'warning'), JSON.stringify(state.shown));
+      assert.ok(
+        state.shown.some((m) => m.kind === 'info' && m.message.includes('Code analyzed — MIT (expressjs/express) is compatible')),
+        JSON.stringify(state.shown)
+      );
     });
 
     it('applies schemaAI.similarityThreshold: a half-copied file is reported only under a low threshold', async () => {
