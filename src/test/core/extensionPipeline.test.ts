@@ -60,6 +60,8 @@ const state = {
 };
 
 const commands = new Map<string, (...args: unknown[]) => unknown>();
+/** Every status bar item the extension created. */
+const statusBarItems: Array<{ text: string; shown: boolean }> = [];
 /** Every webview panel the extension created (the risk card reuses its panel while it is open). */
 const webviewPanels: Array<{ webview: { html: string } }> = [];
 /** Listeners of vscode.workspace.onDidChangeTextDocument (the paste monitor), to simulate a real paste. */
@@ -99,7 +101,11 @@ const fakeVsCode: any = {
     showInformationMessage: show('info'),
     showWarningMessage: show('warning'),
     showQuickPick: async () => undefined,
-    createStatusBarItem: () => ({ show: () => undefined, hide: () => undefined, dispose: () => undefined }),
+    createStatusBarItem: () => {
+      const item = { text: '', shown: false, show: () => (item.shown = true), hide: () => undefined, dispose: () => undefined };
+      statusBarItems.push(item);
+      return item;
+    },
     createTextEditorDecorationType: () => ({ key: 'test', dispose: () => undefined }),
     createWebviewPanel: () => {
       const panel = {
@@ -304,6 +310,14 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
   after(() => {
     extension.deactivate();
     Module._load = originalLoad;
+  });
+
+  it('shows "GitHub: not connected" in the status bar after activation without a session (acceptance bug 1)', () => {
+    // Activated in before() with no GitHub session and no session change since.
+    const githubItem = statusBarItems.find((item) => item.text.startsWith('GitHub:'));
+    assert.ok(githubItem, JSON.stringify(statusBarItems));
+    assert.strictEqual(githubItem.text, 'GitHub: not connected');
+    assert.strictEqual(githubItem.shown, true);
   });
 
   it('warns a signed-out user that the code was NOT checked and offers "Sign in" (no false clean result)', async () => {

@@ -155,3 +155,49 @@ describe('AuthStatusBar (HU-02 T3)', () => {
     });
   });
 });
+
+describe('AuthStatusBar at startup, before any session change (acceptance bug 1)', () => {
+  it('without a session, shows "GitHub: not connected" as soon as it is created, without a manual refresh', async () => {
+    const auth = createFakeAuthentication(undefined);
+    const item = createFakeItem();
+    const manager = new AuthManager({ authentication: auth.authentication });
+
+    new AuthStatusBar(item, manager, auth.authentication);
+
+    assert.strictEqual(item.text, 'GitHub: not connected', 'visible right away, not an empty item');
+    assert.strictEqual(item.command, 'schemaAI.login');
+    assert.strictEqual(item.shown, true);
+    await settle();
+    assert.strictEqual(item.text, 'GitHub: not connected');
+  });
+
+  it('with a session, shows the account once the initial lookup finishes, without a manual refresh', async () => {
+    const auth = createFakeAuthentication(FAKE_TOKEN);
+    const item = createFakeItem();
+    const manager = new AuthManager({ authentication: auth.authentication });
+
+    new AuthStatusBar(item, manager, auth.authentication);
+    await settle();
+
+    assert.strictEqual(item.text, 'GitHub: fake-user');
+    assert.strictEqual(item.command, 'schemaAI.disconnect');
+  });
+
+  it('shows "GitHub: not connected" when the session cannot be read (getSession throws)', async () => {
+    const item = createFakeItem();
+    const failing = {
+      getCurrentSession: async () => {
+        throw new Error('auth provider not ready');
+      },
+      onDidChangeSession: () => ({ dispose: () => undefined })
+    };
+    const sessions = { onDidChangeSessions: () => ({ dispose: () => undefined }) };
+
+    const statusBar = new AuthStatusBar(item, failing as never, sessions);
+    await settle();
+    await statusBar.refresh();
+
+    assert.strictEqual(item.text, 'GitHub: not connected');
+    assert.strictEqual(item.shown, true);
+  });
+});
