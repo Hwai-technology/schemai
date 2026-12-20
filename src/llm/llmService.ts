@@ -162,8 +162,10 @@ export class LLMService {
       }
       const messages = buildExplanationMessages({ snippet, detectedLicense, projectLicense, locale });
       const explanation = await this.ask(await this.buildRequest(config, model, messages));
-      const contradictsRules = explanation.compatibility !== ruleVerdict(detectedLicense, projectLicense);
-      const text = formatExplanation(explanation, language);
+      const verdict = ruleVerdict(detectedLicense, projectLicense);
+      const contradictsRules = explanation.compatibility !== verdict;
+      // The verdict shown is always the one of the rules; the model only explains it.
+      const text = formatExplanation({ ...explanation, compatibility: verdict }, language);
       return {
         ...base,
         text: contradictsRules ? `${CONTRADICTION[language]}\n\n${text}` : text,

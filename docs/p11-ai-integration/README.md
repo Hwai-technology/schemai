@@ -116,7 +116,7 @@ SchemAI      ──►  POST /chat/completions  ──►  DeepSeek u Ollama  �
 Detalles del tratamiento de la respuesta:
 
 - Si está vacía o su estructura no es válida, se repite la petición **una vez**. Los errores de clave, saldo o límite no se reintentan, porque fallarían igual.
-- Si el veredicto del modelo no coincide con las reglas, se muestra un aviso y se pide revisión manual.
+- El veredicto que se muestra es siempre el de las reglas. Si el del modelo no coincide, se añade un aviso y se pide revisión manual.
 - Ante cualquier fallo se muestra el motivo y un resumen fijo, sin IA.
 
 **Clave API.** Se guarda con el comando *SchemAI: Set AI API Key* en `SecretStorage`, el almacén cifrado de VS Code. No está en el código, ni en el repositorio, ni en `settings.json`. Cada proveedor tiene su propia clave, nunca se envía por HTTP sin cifrar a otro equipo y no aparece en los mensajes de error.
@@ -236,7 +236,7 @@ El modelo no conoce el proyecto del usuario ni lo que ha detectado SchemAI. Preg
 | Entrada no válida: faltan mensajes | Petición sin `messages` | 400 en Ollama y 422 en DeepSeek | Reales |
 | Entrada no válida: falta la licencia | Alerta sin licencia | Se avisa sin llamar al servicio | Extensión real, sin red |
 
-Además hay tests automáticos en `src/test/llm/`. La suite completa del proyecto pasa con **297 tests**.
+Además hay tests automáticos en `src/test/llm/`. La suite completa del proyecto pasa con **298 tests**.
 
 ### 7.2. Comparación de los dos prompts
 
@@ -319,7 +319,7 @@ node docs/p11-ai-integration/repeat-improved.js prueba 10
 ### Evaluación de la integración
 
 - **¿Resuelve la necesidad?** En parte. Da el motivo y los siguientes pasos en un formato corto, pero con un modelo de 3B el detalle legal es limitado. Sirve de orientación, no de asesoramiento legal.
-- **¿Qué ocurre si el modelo se equivoca?** Si cambia el veredicto, aparece un aviso. Si el error está en el texto, no se detecta automáticamente.
+- **¿Qué ocurre si el modelo se equivoca?** Si cambia el veredicto, se muestra igualmente el de las reglas, con un aviso. Si el error está en el texto, no se detecta automáticamente.
 - **¿Y si falta contexto?** Sin licencia detectada no se llama al servicio. Sin código o sin resumen se envía `null`, y el prompt pide reconocer la duda y recomendar una revisión manual.
 - **¿Se puede validar la respuesta?** Sí la estructura y el veredicto; no la exactitud de cada frase.
 - **¿Debe confirmar el usuario?** Sí. La IA solo informa: no borra código, no cambia licencias y no descarta alertas. Esas decisiones son del usuario.
