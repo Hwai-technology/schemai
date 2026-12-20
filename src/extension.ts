@@ -142,20 +142,21 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
           void vs.window.showInformationMessage('SchemAI: Alert marked as false positive.');
         }
       }),
-      vs.commands.registerCommand('schemaAI.explainRiskWithAI', async () => {
+      // `recordId` comes from a risk warning; menus pass a Uri and the palette nothing.
+      vs.commands.registerCommand('schemaAI.explainRiskWithAI', async (recordId?: unknown) => {
         const records = historyManager.getRecords();
         if (records.length === 0) {
           void vs.window.showInformationMessage('SchemAI: No audit detections recorded yet to explain.');
           return;
         }
-        const latest = records[records.length - 1];
+        const record = records.find((r) => r.id === recordId) ?? records[records.length - 1];
         void vs.window.withProgress(
           {
             location: vs.ProgressLocation?.Notification ?? 15,
-            title: `SchemAI: Analyzing ${latest.license || 'License'} Risk with AI...`
+            title: `SchemAI: Analyzing ${record.license || 'License'} Risk with AI...`
           },
           async () => {
-            const explanation = await explainRecord(latest);
+            const explanation = await explainRecord(record);
             if (sidebarProvider) {
               (sidebarProvider as any).currentExplanation = explanation;
               sidebarProvider.updateView();
@@ -323,7 +324,7 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
       )
     ).then(async (selection) => {
       if (selection === '🤖 Explain with AI') {
-        void vs.commands.executeCommand('schemaAI.explainRiskWithAI');
+        void vs.commands.executeCommand('schemaAI.explainRiskWithAI', recordId);
       } else if (selection === '👁️ View Risk Card') {
         riskCardPanel.show(
           {
