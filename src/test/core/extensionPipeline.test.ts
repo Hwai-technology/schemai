@@ -764,6 +764,41 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
       );
     });
 
+    it('one paste gives one diagnostic, one record and one warning (acceptance bug 4)', async function () {
+      this.timeout(6000);
+      const document = '/work/test2.c';
+      const code = codeNamed('onePaste');
+      // The same GPL file vendored in three repositories: still one source.
+      for (const repo of ['gnu/one-paste', 'vendor-a/one-paste', 'vendor-b/one-paste']) {
+        github.files.set(repo, { path: 'src/checksum.c', content: fileAround(code) });
+        github.licenses.set(repo, 'GPL-3.0');
+      }
+      github.searchResults = ['gnu/one-paste', 'vendor-a/one-paste', 'vendor-b/one-paste'];
+      state.clipboard = code;
+      const lines = code.split('\n');
+      const lastLine = lines.length - 1;
+      type StoredRecord = { filePath: string };
+      const recordsOf = () =>
+        ((workspaceState.get(HISTORY_STORAGE_KEY) as StoredRecord[] | undefined) ?? []).filter(
+          (record) => record.filePath === `file://${document}`
+        );
+      const fire = (text: string, range: Range) =>
+        documentListeners.forEach((listener) =>
+          listener({ document: { uri: fakeVsCode.Uri.file(document), languageId: 'c' }, contentChanges: [{ text, range }] })
+        );
+
+      // One paste: the insertion, the same event again, then the editor re-indenting the pasted lines.
+      fire(code, new Range(0, 0, 0, 0));
+      fire(code, new Range(0, 0, 0, 0));
+      fire(lines.map((line) => `  ${line}`).join('\n'), new Range(0, 0, lastLine, lines[lastLine].length));
+      await waitFor(() => diagnosticsOf(document).length > 0, 'the paste alert', 3000);
+      await new Promise((resolve) => setTimeout(resolve, 900));
+
+      assert.strictEqual(diagnosticsOf(document).length, 1, JSON.stringify(diagnosticsOf(document)));
+      assert.strictEqual(recordsOf().length, 1, 'one history record');
+      assert.strictEqual(state.shown.filter((m) => m.kind === 'warning').length, 1, JSON.stringify(state.shown));
+    });
+
     it('alerts in every file the same code is pasted into, without searching again (review #83 B7)', async function () {
       this.timeout(6000);
       const code = codeNamed('twoFiles');

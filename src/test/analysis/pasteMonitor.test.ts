@@ -172,3 +172,53 @@ describe('PasteMonitor: the alert range is the whole pasted range (acceptance bu
     assert.deepStrictEqual(range.end, { line: 5, character: pasted[1].length });
   });
 });
+
+describe('PasteMonitor: one paste is reported once, however many change events it fires (acceptance bug 4)', () => {
+  const createRange = (startLine: number, startCharacter: number, endLine: number, endCharacter: number) =>
+    ({ start: { line: startLine, character: startCharacter }, end: { line: endLine, character: endCharacter } }) as any;
+  const document = { languageId: 'c', uri: { toString: () => 'file:///src/test2.c' } } as any;
+  const pasted = Array.from({ length: 39 }, (_, i) => `int pastedLine${i} = computeValue(${i});`);
+  const text = pasted.join('\n');
+  const change = (inserted: string, range: unknown) => ({
+    document,
+    contentChanges: [{ text: inserted, range: range as any, rangeOffset: 0, rangeLength: 0 }],
+    reason: undefined
+  });
+
+  const setup = () => {
+    const clock = { now: 1_000 };
+    const detected: { text: string; range: any }[] = [];
+    const monitor = new PasteMonitor(
+      { readText: async () => text },
+      (paste) => detected.push(paste),
+      undefined,
+      createRange,
+      () => clock.now
+    );
+    return { clock, detected, monitor };
+  };
+
+  it('ignores the same insertion fired again and an editor re-indenting the pasted lines', async () => {
+    const { detected, monitor } = setup();
+
+    await monitor.handleTextDocumentChange(change(text, createRange(0, 0, 0, 0)));
+    await monitor.handleTextDocumentChange(change(text, createRange(0, 0, 0, 0)));
+    // e.g. format on paste: the pasted lines are replaced by the same code, re-indented.
+    const reindented = pasted.map((line) => `  ${line}`).join('\n');
+    await monitor.handleTextDocumentChange(change(reindented, createRange(0, 0, 38, pasted[38].length)));
+
+    assert.strictEqual(detected.length, 1);
+    assert.deepStrictEqual(detected[0].range, createRange(0, 0, 38, pasted[38].length));
+  });
+
+  it('still reports the same code pasted somewhere else, or pasted again later', async () => {
+    const { clock, detected, monitor } = setup();
+
+    await monitor.handleTextDocumentChange(change(text, createRange(0, 0, 0, 0)));
+    await monitor.handleTextDocumentChange(change(text, createRange(60, 0, 60, 0)));
+    clock.now += 5_000;
+    await monitor.handleTextDocumentChange(change(text, createRange(0, 0, 38, pasted[38].length)));
+
+    assert.strictEqual(detected.length, 3);
+  });
+});

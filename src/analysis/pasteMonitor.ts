@@ -41,7 +41,8 @@ export class PasteMonitor {
     clipboard: ClipboardReader,
     onPaste: PasteHandler,
     isAutoAnalyzeEnabled?: AutoAnalyzeGate,
-    createRange?: RangeFactory
+    createRange?: RangeFactory,
+    _now?: () => number
   ) {
     this.clipboard = clipboard;
     this.onPaste = onPaste;

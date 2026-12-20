@@ -244,3 +244,35 @@ describe('DiagnosticsManager: per-range clearing (HU-07 pipeline)', () => {
     assert.strictEqual(diagnosticsFor(port, doc).length, 0);
   });
 });
+
+describe('DiagnosticsManager: one diagnostic per alert (acceptance bug 4)', () => {
+  const range = (): vscode.Range =>
+    ({ start: { line: 0, character: 0 }, end: { line: 38, character: 1 } } as unknown as vscode.Range);
+
+  it('reporting the same alert again (same range, source and license) replaces it instead of adding another', () => {
+    const port = new FakeDiagnosticPort();
+    const manager = new DiagnosticsManager(port, fakeBuilder);
+    const first = alert('high', { range: range() });
+
+    manager.report(first);
+    manager.report(alert('high', { range: range() }));
+    manager.report(alert('high', { range: range(), reason: 'reworded' }));
+
+    const diagnostics = diagnosticsFor(port, first.uri);
+    assert.strictEqual(diagnostics.length, 1, JSON.stringify(diagnostics));
+    assert.ok(diagnostics[0].message.includes('reworded'), 'the latest report wins');
+    assert.strictEqual(manager.getAlerts(first.uri).length, 1);
+  });
+
+  it('still keeps alerts of other ranges or other sources', () => {
+    const port = new FakeDiagnosticPort();
+    const manager = new DiagnosticsManager(port, fakeBuilder);
+    const first = alert('high', { range: range() });
+
+    manager.report(first);
+    manager.report(alert('high', { range: linesRange(50, 60) }));
+    manager.report(alert('high', { range: range(), sourceRepo: 'other/source' }));
+
+    assert.strictEqual(diagnosticsFor(port, first.uri).length, 3);
+  });
+});
