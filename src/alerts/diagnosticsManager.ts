@@ -12,6 +12,8 @@ export interface AlertInput {
   sourceUrl?: string;
   /** Similarity with the source, from 0 to 1. */
   similarity?: number;
+  /** Path of the matched file in sourceRepo; none for a license found in a header. */
+  sourcePath?: string;
 }
 
 export interface DiagnosticPort {

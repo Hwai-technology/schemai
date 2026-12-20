@@ -22,6 +22,8 @@ export interface Finding {
   /** From 0 to 1. */
   readonly similarity: number;
   readonly reason: string;
+  /** Path of the matched file in sourceRepo; none for a license found in a header. */
+  readonly sourcePath?: string;
 }
 
 export interface AnalysisOutcome {

@@ -669,3 +669,22 @@ describe('AnalysisPipeline: the canonical source wins over repositories that ven
     assert.strictEqual(outcome.findings[0].severity, 'high');
   });
 });
+
+describe('AnalysisPipeline: the path of the matched file (acceptance bug 3)', () => {
+  it('gives the path of the matched source file of a GitHub finding', async () => {
+    const search = new FakeSearch([candidate('gnu/checksum-tools', fileContaining(FRAGMENT), 'lib/checksum/rolling.c')], {
+      'gnu/checksum-tools': { spdxId: 'GPL-3.0' }
+    });
+
+    const outcome = await setup(search).pipeline.analyze(FRAGMENT, 'typescript');
+
+    assert.strictEqual(outcome.findings[0].sourcePath, 'lib/checksum/rolling.c');
+  });
+
+  it('gives no path for a license found in a header (there is no repository file)', async () => {
+    const outcome = await setup().pipeline.analyze(GPL_HEADER_FRAGMENT, 'c');
+
+    assert.strictEqual(outcome.findings.length, 1);
+    assert.strictEqual(outcome.findings[0].sourcePath, undefined);
+  });
+});

@@ -96,6 +96,25 @@ describe('Risk card detail view (HU-12 T2)', () => {
       assert.ok(html.includes('src/x.ts'), html);
     });
 
+    it('shows the path of the matched source file in the Path row (acceptance bug 3)', () => {
+      const html = renderRiskCardHtml(
+        assessment({}, { url: 'https://github.com/expressjs/express', path: 'lib/response.js' }),
+        fragment()
+      );
+
+      assert.ok(html.includes('<dt>Path</dt><dd>lib/response.js</dd>'), html);
+    });
+
+    it('hides the Path row when there is no repository file (license from a header), instead of showing it empty', () => {
+      const html = renderRiskCardHtml(
+        assessment({}, { repository: 'GNU GPL-3.0 Licensed Code', url: 'https://www.gnu.org/licenses/gpl-3.0.html', path: '' }),
+        fragment()
+      );
+
+      assert.ok(!html.includes('<dt>Path</dt>'), html);
+      assert.ok(html.includes('<dt>Source</dt>'), html);
+    });
+
     it('escapes the pasted code, so a script in it is shown as text and never runs', () => {
       const html = renderRiskCardHtml(
         assessment(),

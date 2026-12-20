@@ -60,6 +60,8 @@ const state = {
 };
 
 const commands = new Map<string, (...args: unknown[]) => unknown>();
+/** Every webview panel the extension created (the risk card reuses its panel while it is open). */
+const webviewPanels: Array<{ webview: { html: string } }> = [];
 /** Listeners of vscode.workspace.onDidChangeTextDocument (the paste monitor), to simulate a real paste. */
 const documentListeners: Array<(event: unknown) => void> = [];
 
@@ -99,12 +101,16 @@ const fakeVsCode: any = {
     showQuickPick: async () => undefined,
     createStatusBarItem: () => ({ show: () => undefined, hide: () => undefined, dispose: () => undefined }),
     createTextEditorDecorationType: () => ({ key: 'test', dispose: () => undefined }),
-    createWebviewPanel: () => ({
-      webview: { html: '', onDidReceiveMessage: () => ({ dispose: () => undefined }) },
-      reveal: () => undefined,
-      onDidDispose: () => ({ dispose: () => undefined }),
-      dispose: () => undefined
-    }),
+    createWebviewPanel: () => {
+      const panel = {
+        webview: { html: '', onDidReceiveMessage: () => ({ dispose: () => undefined }) },
+        reveal: () => undefined,
+        onDidDispose: () => ({ dispose: () => undefined }),
+        dispose: () => undefined
+      };
+      webviewPanels.push(panel);
+      return panel;
+    },
     registerWebviewViewProvider: () => ({ dispose: () => undefined }),
     registerTreeDataProvider: () => ({ dispose: () => undefined }),
     withProgress: async (_options: unknown, task: (p: unknown, t: unknown) => unknown) =>
@@ -235,6 +241,22 @@ const runCheckLastPasted = async (text: string): Promise<void> => {
   await handler();
 };
 
+/** Runs an analysis, clicks "View Risk Card" on its warning and returns the card's HTML. */
+const viewRiskCard = async (analyse: () => Promise<void>): Promise<string> => {
+  webviewPanels.forEach((panel) => {
+    panel.webview.html = '';
+  });
+  state.answer = '👁️ View Risk Card';
+  try {
+    await analyse();
+    const rendered = () => webviewPanels.find((panel) => panel.webview.html.length > 0);
+    await waitFor(() => rendered() !== undefined, 'the risk card');
+    return rendered()?.webview.html ?? '';
+  } finally {
+    state.answer = undefined;
+  }
+};
+
 describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)', () => {
   let extension: { activate: (context: vscode.ExtensionContext, vs?: unknown) => void; deactivate: () => void };
   /** The extension's workspaceState (the audit history lives here). */
@@ -309,6 +331,13 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
     assert.ok(diagnostics[0].message.includes('GPL-3.0'), diagnostics[0].message);
     assert.ok(state.shown[0].message.includes('GPL-3.0'), state.shown[0].message);
     assert.ok(state.shown[0].message.includes('HIGH'), state.shown[0].message);
+  });
+
+  it('"View Risk Card" of a license found in a header has no Path row (acceptance bug 3)', async () => {
+    const html = await viewRiskCard(() => runCheckLastPasted(GPL_CODE));
+
+    assert.ok(html.includes('GPL-3.0'), html);
+    assert.ok(!html.includes('<dt>Path</dt>'), html);
   });
 
   it('uses schemaAI.restrictedLicenses from the settings instead of a hard-coded list', async () => {
@@ -645,6 +674,15 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
         state.shown.some((m) => m.kind === 'info' && m.message.includes('Code analyzed — MIT (expressjs/express) is compatible')),
         JSON.stringify(state.shown)
       );
+    });
+
+    it('"View Risk Card" shows the path of the matched file in the source repository (acceptance bug 3)', async () => {
+      const code = codeNamed('riskCardPath');
+      publish('gnu/risk-card-path', 'GPL-3.0', fileAround(code));
+
+      const html = await viewRiskCard(() => runCheckLastPasted(code));
+
+      assert.ok(html.includes('<dt>Path</dt><dd>src/checksum.c</dd>'), html);
     });
 
     it('applies schemaAI.similarityThreshold: a half-copied file is reported only under a low threshold', async () => {
