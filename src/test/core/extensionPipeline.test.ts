@@ -520,7 +520,8 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
       const diagnostics = diagnosticsAt(document);
       assert.strictEqual(diagnostics.length, 1, 'the GPL code is still in the file');
       assert.ok(diagnostics[0].message.includes('GPL-3.0'), diagnostics[0].message);
-      assert.strictEqual(diagnostics[0].range.start.line, 9 + MIT_CODE.split('\n').length, 'moved below the MIT code');
+      // MIT_CODE has no final newline: it adds one line break fewer than it has lines.
+      assert.strictEqual(diagnostics[0].range.start.line, 9 + MIT_CODE.split('\n').length - 1, 'moved down with its code');
     });
 
     it('deleting lines above an alert moves it up', async function () {

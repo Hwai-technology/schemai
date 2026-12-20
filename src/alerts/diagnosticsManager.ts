@@ -1,5 +1,5 @@
 import type * as vscode from 'vscode';
-import type { TextChange } from './rangeShift';
+import { defaultRangeFactory, RangeFactory, shiftRange, TextChange } from './rangeShift';
 import type { RiskSeverity } from '../types';
 
 // AlertInput will be mapped from RiskAssessment once COORD adds the shared types to src/types.ts.
@@ -87,7 +87,11 @@ export class DiagnosticsManager implements AlertLookup {
   /** Reported alerts by document (uri.toString()), so quick fixes can read their data. */
   private readonly alertsByDocument = new Map<string, AlertInput[]>();
 
-  constructor(collection: DiagnosticPort, build: DiagnosticBuilder) {
+  constructor(
+    collection: DiagnosticPort,
+    build: DiagnosticBuilder,
+    private readonly createRange: RangeFactory = defaultRangeFactory
+  ) {
     this.collection = collection;
     this.build = build;
   }
@@ -122,8 +126,30 @@ export class DiagnosticsManager implements AlertLookup {
     );
   }
 
-  public shiftRanges(_uri: vscode.Uri, _changes: readonly TextChange[]): void {
-    // not implemented yet
+  /**
+   * Moves the alerts of a document with an edit (lines inserted or removed
+   * above them), so later overlap checks (clearRange) use where the code is
+   * now. VS Code moves the drawn diagnostics itself; they are set again with
+   * the new ranges so both agree.
+   */
+  public shiftRanges(uri: vscode.Uri, changes: readonly TextChange[]): boolean {
+    let moved = false;
+    const alerts = this.getAlerts(uri).map((alert) => {
+      const range = shiftRange(alert.range, changes, this.createRange);
+      if (!range) {
+        return alert;
+      }
+      moved = true;
+      return { ...alert, range };
+    });
+    if (moved) {
+      this.alertsByDocument.set(uri.toString(), alerts);
+      this.collection.set(
+        uri,
+        alerts.map((alert) => this.build(alert.range, buildMessage(alert), SEVERITY_BY_RISK[alert.severity] as number))
+      );
+    }
+    return moved;
   }
 
   /** Matches by position: VS Code passes quick fixes a copy of the diagnostic range. */

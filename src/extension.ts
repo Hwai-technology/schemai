@@ -535,6 +535,23 @@ export function activate(context: vscode.ExtensionContext, customVscode?: typeof
     return SettingsManager.isAutoAnalyzeEnabled(cfg);
   };
 
+  // Alerts follow their code: lines inserted or removed above an alert move it, so a later
+  // paste or analysis compares against where the code is now. Registered before the paste
+  // monitor, so a paste is placed after the alerts below it have moved.
+  if (typeof vs.workspace?.onDidChangeTextDocument === 'function') {
+    context.subscriptions.push(
+      vs.workspace.onDidChangeTextDocument((event) => {
+        if (event.contentChanges.length === 0) {
+          return;
+        }
+        historyManager.shiftRanges(event.document.uri, event.contentChanges);
+        if (diagnosticsManager.shiftRanges(event.document.uri, event.contentChanges)) {
+          refreshAlertViews(event.document.uri);
+        }
+      })
+    );
+  }
+
   const pasteMonitor = new PasteMonitor(
     vs.env.clipboard,
     pasteHandler,
