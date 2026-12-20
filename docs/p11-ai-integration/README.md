@@ -236,7 +236,7 @@ El modelo no conoce el proyecto del usuario ni lo que ha detectado SchemAI. Preg
 | Entrada no válida: faltan mensajes | Petición sin `messages` | 400 en Ollama y 422 en DeepSeek | Reales |
 | Entrada no válida: falta la licencia | Alerta sin licencia | Se avisa sin llamar al servicio | Extensión real, sin red |
 
-Además hay tests automáticos en `src/test/llm/`. La suite completa del proyecto pasa con **298 tests**.
+Además hay tests automáticos en `src/test/llm/`. La suite completa del proyecto pasa con **485 tests**.
 
 ### 7.2. Comparación de los dos prompts
 
