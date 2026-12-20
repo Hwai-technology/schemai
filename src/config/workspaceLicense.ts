@@ -92,6 +92,8 @@ const SPDX_ALIASES: Readonly<Record<string, SpdxLicenseId>> = {
   'bsd-3-clause': 'BSD-3-Clause',
   isc: 'ISC',
   'mpl-2.0': 'MPL-2.0',
+  'lgpl-2.1': 'LGPL-2.1',
+  'lgpl-2.1-only': 'LGPL-2.1',
   'lgpl-3.0': 'LGPL-3.0',
   'lgpl-3.0-only': 'LGPL-3.0',
   'gpl-2.0': 'GPL-2.0',
@@ -102,22 +104,59 @@ const SPDX_ALIASES: Readonly<Record<string, SpdxLicenseId>> = {
   'agpl-3.0-only': 'AGPL-3.0'
 };
 
+/** Only the title and first lines of a LICENSE file identify it: license texts mention other licenses further down. */
+const HEAD_LINES = 15;
+
 /**
- * Identifies the SPDX license described by a LICENSE file.
- *
- * The matcher intentionally looks for a few distinctive sentences instead of
- * trying to be a full license parser. It returns `undefined` when the text is
- * unknown, so an unrecognised license is never guessed.
+ * GNU license families. Their titles never match at the same position ("GNU
+ * General" vs "GNU Lesser General"), so the first title in the head wins.
+ */
+const GNU_LICENSES: ReadonlyArray<{ title: RegExp; versions: Readonly<Record<string, SpdxLicenseId>> }> = [
+  { title: /gnu affero general public license/, versions: { '3': 'AGPL-3.0' } },
+  { title: /gnu (?:lesser|library) general public license/, versions: { '2.1': 'LGPL-2.1', '3': 'LGPL-3.0' } },
+  { title: /gnu general public license/, versions: { '2': 'GPL-2.0', '3': 'GPL-3.0' } }
+];
+
+/** The first non-empty lines, lower-case, with whitespace collapsed. */
+const headOf = (text: string): string =>
+  text
+    .split(/\r?\n/)
+    .filter((line) => line.trim().length > 0)
+    .slice(0, HEAD_LINES)
+    .join(' ')
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+
+/**
+ * Version of a GNU license named in the head: the "Version N" right after its
+ * title, or the version of a license notice ("... as published by the Free
+ * Software Foundation, either version N").
+ */
+const gnuVersion = (head: string, title: RegExp): string | undefined => {
+  const titled = new RegExp(`${title.source},? version (\\d+(?:\\.\\d+)?)`).exec(head);
+  if (titled) {
+    return titled[1];
+  }
+  const notice = new RegExp(`${title.source} as published by the free software foundation[,;]? (?:either )?version (\\d+(?:\\.\\d+)?)`).exec(head);
+  return notice?.[1];
+};
+
+/**
+ * Identifies the SPDX license described by a LICENSE file from its title and
+ * first lines only (the official texts mention other licenses further down).
+ * For GNU licenses the first title found (Affero, Lesser/Library or plain GPL)
+ * decides, together with the version that follows it. Returns `undefined` when the text is unknown,
+ * so an unrecognised license is never guessed.
  */
 export function detectLicenseFromText(text: string): SpdxLicenseId | undefined {
   if (!text || text.trim().length === 0) {
     return undefined;
   }
 
-  const normalized = text.toLowerCase().replace(/\s+/g, ' ');
+  const head = headOf(text);
 
   // Some repositories only keep an SPDX header in the file.
-  const spdxHeader = normalized.match(/spdx-license-identifier:\s*([a-z0-9.+-]+)/);
+  const spdxHeader = head.match(/spdx-license-identifier:\s*([a-z0-9.+-]+)/);
   if (spdxHeader) {
     const identified = SPDX_ALIASES[spdxHeader[1]];
     if (identified) {
@@ -125,42 +164,36 @@ export function detectLicenseFromText(text: string): SpdxLicenseId | undefined {
     }
   }
 
-  if (normalized.includes('gnu affero general public license')) {
-    return 'AGPL-3.0';
+  // The license's own title comes first; a preamble may name another GNU license later
+  // (GPL-2.0 mentions the Lesser GPL within its first lines).
+  const titled = GNU_LICENSES.map((gnu) => ({ gnu, at: head.search(gnu.title) }))
+    .filter((found) => found.at >= 0)
+    .sort((a, b) => a.at - b.at)[0];
+  if (titled) {
+    const version = gnuVersion(head, titled.gnu.title);
+    return version ? titled.gnu.versions[version] : undefined;
   }
 
-  if (normalized.includes('gnu lesser general public license')) {
-    return 'LGPL-3.0';
-  }
-
-  if (normalized.includes('gnu general public license')) {
-    return normalized.includes('version 2') ? 'GPL-2.0' : 'GPL-3.0';
-  }
-
-  if (normalized.includes('mozilla public license') && normalized.includes('2.0')) {
+  if (/mozilla public license,? version 2\.0/.test(head)) {
     return 'MPL-2.0';
   }
 
-  if (normalized.includes('apache license') && normalized.includes('version 2.0')) {
+  if (head.includes('apache license') && head.includes('version 2.0')) {
     return 'Apache-2.0';
   }
 
-  if (
-    normalized.includes('mit license') ||
-    normalized.includes('permission is hereby granted, free of charge')
-  ) {
+  if (head.includes('mit license') || head.includes('permission is hereby granted, free of charge')) {
     return 'MIT';
   }
 
-  if (normalized.includes('redistribution and use in source and binary forms')) {
-    const isThreeClause =
-      normalized.includes('neither the name') || normalized.includes('endorse or promote');
+  if (head.includes('redistribution and use in source and binary forms')) {
+    const isThreeClause = head.includes('neither the name') || head.includes('endorse or promote');
     return isThreeClause ? 'BSD-3-Clause' : 'BSD-2-Clause';
   }
 
   if (
-    normalized.includes('isc license') ||
-    normalized.includes('permission to use, copy, modify, and/or distribute this software')
+    head.includes('isc license') ||
+    head.includes('permission to use, copy, modify, and/or distribute this software')
   ) {
     return 'ISC';
   }
@@ -224,22 +257,28 @@ export async function proposeLicense(
   license: SpdxLicenseId,
   dependencies: LicenseProposalDependencies
 ): Promise<boolean> {
+  return (await askAndApply(license, dependencies)) === APPLY_DETECTED_LICENSE_ACTION;
+}
+
+/** Asks the user, saves the license if accepted, and returns the button chosen (undefined if closed). */
+async function askAndApply(
+  license: SpdxLicenseId,
+  dependencies: LicenseProposalDependencies
+): Promise<string | undefined> {
   const answer = await dependencies.window.showInformationMessage(
     `SchemAI detected "${license}" in the workspace LICENSE file. Use it as the project license?`,
     APPLY_DETECTED_LICENSE_ACTION,
     DISMISS_DETECTED_LICENSE_ACTION
   );
 
-  if (answer !== APPLY_DETECTED_LICENSE_ACTION) {
-    return false;
+  if (answer === APPLY_DETECTED_LICENSE_ACTION) {
+    await ConfigManager.saveProjectLicense(
+      dependencies.configuration,
+      license,
+      dependencies.target
+    );
   }
-
-  await ConfigManager.saveProjectLicense(
-    dependencies.configuration,
-    license,
-    dependencies.target
-  );
-  return true;
+  return answer;
 }
 
 /**
@@ -257,6 +296,46 @@ export async function proposeWorkspaceLicense(
 
   const applied = await proposeLicense(license, dependencies);
   return { license, applied };
+}
+
+/** workspaceState key: the license the user answered "Not now" to, so it is not proposed again. */
+export const DISMISSED_LICENSE_PROPOSAL_KEY = 'schemaAI.dismissedLicenseProposal';
+
+/** Where the answer is remembered for the workspace (vscode.Memento, e.g. context.workspaceState). */
+export interface ProposalMemory {
+  get<T>(key: string): T | undefined;
+  update(key: string, value: unknown): Thenable<void>;
+}
+
+/**
+ * Activation entry point: detects the workspace license and proposes it only
+ * when it differs from the license already configured and the user has not
+ * answered "Not now" to that same license in this workspace (`memory`), so
+ * the user is not asked again on every start.
+ */
+export async function offerWorkspaceLicense(
+  workspace: LicenseWorkspace,
+  dependencies: LicenseProposalDependencies,
+  currentLicense: string,
+  memory?: ProposalMemory
+): Promise<WorkspaceLicenseProposal | undefined> {
+  const license = await detectWorkspaceLicense(workspace);
+  if (!license) {
+    return undefined;
+  }
+  if (license.toUpperCase() === currentLicense.trim().toUpperCase()) {
+    return { license, applied: false };
+  }
+  // The user already said "Not now" to this very proposal in this workspace.
+  if (memory?.get<string>(DISMISSED_LICENSE_PROPOSAL_KEY) === license) {
+    return { license, applied: false };
+  }
+
+  const answer = await askAndApply(license, dependencies);
+  if (answer === DISMISS_DETECTED_LICENSE_ACTION) {
+    await memory?.update(DISMISSED_LICENSE_PROPOSAL_KEY, license);
+  }
+  return { license, applied: answer === APPLY_DETECTED_LICENSE_ACTION };
 }
 
 /**

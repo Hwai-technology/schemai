@@ -507,3 +507,33 @@ describe('AnalysisPipeline: a failing session lookup is "not signed in" (review 
     assert.strictEqual(search.networkCalls, 0);
   });
 });
+
+describe('AnalysisPipeline: manual analyses work on any size (Analyze Selection / Analyze File)', () => {
+  // Two lines, but 8 distinctive identifiers (needed since review #82 A8).
+  const twoLines =
+    'const accumulatedChecksum = computeRollingChecksum(payloadBuffer, windowSize, seedValue, chunkOffset);\n' +
+    'return finaliseDigest(accumulatedChecksum, chunkOffset, trailerBytes);';
+
+  it('still skips a short automatic paste', async () => {
+    const { pipeline, search } = setup(new FakeSearch([]), { minLines: 5 });
+    assert.strictEqual((await pipeline.analyze(twoLines, 'ts')).status, 'too-short');
+    assert.strictEqual(search.networkCalls, 0);
+  });
+
+  it('analyses a short fragment when the user asked for it', async () => {
+    const search = new FakeSearch([candidate('gnu/checksum', fileContaining(twoLines))], { 'gnu/checksum': { spdxId: 'GPL-3.0' } });
+    const { pipeline } = setup(search, { minLines: 5 });
+
+    const outcome = await pipeline.analyze(twoLines, 'ts', { ignoreMinLines: true });
+
+    assert.strictEqual(outcome.status, 'ok');
+    assert.strictEqual(outcome.findings.length, 1);
+    assert.strictEqual(outcome.findings[0].severity, 'high');
+  });
+
+  it('never analyses an empty fragment, even when asked', async () => {
+    const { pipeline, search } = setup(new FakeSearch([]));
+    assert.strictEqual((await pipeline.analyze('  \n\n ', 'ts', { ignoreMinLines: true })).status, 'too-short');
+    assert.strictEqual(search.networkCalls, 0);
+  });
+});

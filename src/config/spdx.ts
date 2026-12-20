@@ -18,6 +18,7 @@ export const SPDX_LICENSES: readonly SpdxLicense[] = [
   },
   { id: 'ISC', name: 'ISC License', category: 'permissive' },
   { id: 'MPL-2.0', name: 'Mozilla Public License 2.0', category: 'weak-copyleft' },
+  { id: 'LGPL-2.1', name: 'GNU Lesser General Public License v2.1 only', category: 'weak-copyleft' },
   { id: 'LGPL-3.0', name: 'GNU Lesser General Public License v3.0 only', category: 'weak-copyleft' },
   { id: 'GPL-2.0', name: 'GNU General Public License v2.0 only', category: 'strong-copyleft' },
   { id: 'GPL-3.0', name: 'GNU General Public License v3.0 only', category: 'strong-copyleft' },

@@ -234,3 +234,51 @@ describe('AnalysisQueue: results that must not be cached (HU-07 pipeline)', () =
     queue.dispose();
   });
 });
+
+describe('AnalysisQueue: a cached result is reported for every paste (review #83 B7)', () => {
+  it('hands the cached result of the same code to the cached-result handler, for the new document', async () => {
+    let analyzeCalls = 0;
+    const reported: Array<{ documentUri: unknown; result: unknown }> = [];
+    const queue = new AnalysisQueue({
+      debounceMs: 10,
+      worker: async () => {
+        analyzeCalls++;
+        return { status: 'ok', findings: ['GPL match'] };
+      }
+    });
+    queue.setCachedResultHandler((item, result) => {
+      reported.push({ documentUri: item.documentUri, result });
+    });
+
+    queue.enqueue({ ...createItem('first', 'same-code'), documentUri: 'file:///a.ts' });
+    await sleep(40);
+    queue.enqueue({ ...createItem('second', 'same-code'), documentUri: 'file:///b.ts' });
+    await sleep(40);
+
+    assert.strictEqual(analyzeCalls, 1, 'the code is still analysed (searched) only once');
+    assert.deepStrictEqual(reported, [{ documentUri: 'file:///b.ts', result: { status: 'ok', findings: ['GPL match'] } }]);
+    queue.dispose();
+  });
+
+  it('never hands over a result that was not cached (DO_NOT_CACHE): the code is analysed again', async () => {
+    let analyzeCalls = 0;
+    const reported: unknown[] = [];
+    const queue = new AnalysisQueue({
+      debounceMs: 10,
+      worker: async () => {
+        analyzeCalls++;
+        return DO_NOT_CACHE;
+      }
+    });
+    queue.setCachedResultHandler((_item, result) => reported.push(result));
+
+    queue.enqueue(createItem('first', 'offline-code'));
+    await sleep(40);
+    queue.enqueue(createItem('second', 'offline-code'));
+    await sleep(40);
+
+    assert.strictEqual(analyzeCalls, 2);
+    assert.deepStrictEqual(reported, []);
+    queue.dispose();
+  });
+});

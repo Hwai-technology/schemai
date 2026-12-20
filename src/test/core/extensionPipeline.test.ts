@@ -2,6 +2,7 @@ import 'mocha';
 import * as assert from 'assert';
 import { EventEmitter } from 'events';
 import type * as vscode from 'vscode';
+import { HISTORY_STORAGE_KEY } from '../../history/historyStorage';
 
 // Lazy require('vscode') calls inside the extension resolve to the fake below.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -236,12 +237,13 @@ const runCheckLastPasted = async (text: string): Promise<void> => {
 
 describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)', () => {
   let extension: { activate: (context: vscode.ExtensionContext, vs?: unknown) => void; deactivate: () => void };
+  /** The extension's workspaceState (the audit history lives here). */
+  const workspaceState = new Map<string, unknown>();
 
   before(() => {
     Module._load = function (request: string, parent: unknown, isMain: boolean) {
       return request === 'vscode' ? fakeVsCode : originalLoad.apply(this, [request, parent, isMain]);
     };
-    const workspaceState = new Map<string, unknown>();
     const context = {
       subscriptions: [],
       extensionUri: { toString: () => 'file:///ext', fsPath: '/ext' },
@@ -607,6 +609,70 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
       await waitFor(() => diagnosticsOf(document).length === 0, 'the redraw after Ignore, without the replaced alert');
       await new Promise((resolve) => setTimeout(resolve, 30));
       assert.deepStrictEqual(diagnosticsOf(document), [], 'the alert of step 1 must not be redrawn');
+    });
+
+    it('Analyze File after a paste adds no second alert for the same code and source (review #83 B8)', async function () {
+      this.timeout(6000);
+      const document = '/work/paste-then-file.c';
+      const code = codeNamed('pasteThenFile');
+      // The copied file, with the code from line 8 on; the local file is the same.
+      const fileText = [
+        '#include <stdint.h>',
+        '#include <stddef.h>',
+        '',
+        'static int helperRoutine(int value) { return value * 2; }',
+        'static int otherRoutine(int value) { return value + 7; }',
+        'static int thirdRoutine(int value) { return value - 3; }',
+        '',
+        '',
+        code,
+        'static int trailingRoutine(void) { return 0; }'
+      ].join('\n');
+      publish('gnu/paste-then-file', 'GPL-3.0', fileText);
+      type StoredRecord = { filePath: string; sourceUrl: string };
+      const recordsOf = () =>
+        ((workspaceState.get(HISTORY_STORAGE_KEY) as StoredRecord[] | undefined) ?? []).filter(
+          (record) => record.filePath === `file://${document}` && record.sourceUrl === 'gnu/paste-then-file'
+        );
+
+      // 1. The paste: one alert at the pasted lines (8-18).
+      paste(document, code, 8);
+      await waitFor(() => diagnosticsOf(document).length === 1, 'the paste alert', 3000);
+      assert.strictEqual(recordsOf().length, 1);
+
+      // 2. Analyze File on the same document, no selection.
+      fakeVsCode.window.activeTextEditor = {
+        document: { uri: fakeVsCode.Uri.file(document), languageId: 'c', getText: () => fileText },
+        selection: new Range(30, 0, 30, 0),
+        setDecorations: () => undefined
+      } as never;
+      state.shown = [];
+      await commands.get('schemaAI.analyzeFile')?.();
+
+      assert.strictEqual(diagnosticsOf(document).length, 1, JSON.stringify(diagnosticsOf(document)));
+      assert.strictEqual(recordsOf().length, 1, 'no duplicate history record');
+      assert.ok(
+        state.shown.some((m) => m.message.includes('gnu/paste-then-file')),
+        `the user is told what was found: ${JSON.stringify(state.shown)}`
+      );
+      assert.ok(!state.shown.some((m) => /no public GitHub source found/.test(m.message)));
+    });
+
+    it('alerts in every file the same code is pasted into, without searching again (review #83 B7)', async function () {
+      this.timeout(6000);
+      const code = codeNamed('twoFiles');
+      publish('gnu/two-files-checksum', 'GPL-3.0', fileAround(code));
+
+      paste('/work/first.c', code, 0);
+      await waitFor(() => diagnosticsOf('/work/first.c').length === 1, 'the alert in the first file', 3000);
+      const searches = () => github.requests.filter((r) => r.url.includes('/search/code')).length;
+      const searchesAfterFirst = searches();
+
+      paste('/work/second.c', code, 30);
+      await waitFor(() => diagnosticsOf('/work/second.c').length === 1, 'the alert in the second file', 3000);
+
+      assert.strictEqual(diagnosticsOf('/work/first.c').length, 1, 'the first file keeps its alert');
+      assert.strictEqual(searches(), searchesAfterFirst, 'the cached result is reused, GitHub is not searched again');
     });
 
     it('analyses a paste again after GitHub could not be reached (failed analyses are not cached)', async function () {
