@@ -327,3 +327,19 @@ describe('DiagnosticsManager: alerts follow the lines they cover (review #85, Ma
     assert.deepStrictEqual(positions(manager.getAlerts(uri)[0]), [8, 0, 13, 1]);
   });
 });
+
+describe('DiagnosticsManager: an alert whose code is deleted is removed (review #85 round 2, Malyus20)', () => {
+  it('removes an alert left with an empty range, from the alerts and from Problems', () => {
+    const port = new FakeDiagnosticPort();
+    const manager = new DiagnosticsManager(port, fakeBuilder);
+    const input = alert('high', { range: { start: { line: 9, character: 0 }, end: { line: 14, character: 1 } } as any });
+    const kept = alert('high', { range: linesRange(30, 32), sourceRepo: 'other/source' });
+    manager.report(input);
+    manager.report(kept);
+
+    manager.shiftRanges(input.uri, [{ range: { start: { line: 9, character: 0 }, end: { line: 14, character: 1 } } as any, text: '' }]);
+
+    assert.deepStrictEqual(manager.getAlerts(input.uri).map((a) => a.sourceRepo), ['other/source']);
+    assert.strictEqual(diagnosticsFor(port, input.uri).length, 1);
+  });
+});

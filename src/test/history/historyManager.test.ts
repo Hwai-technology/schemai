@@ -365,3 +365,15 @@ describe('HistoryManager: remembered alerts follow the lines they cover (review 
     assert.deepStrictEqual(ctx.history.activeRecordIdsAt(input.uri, { start: { line: 6, character: 0 }, end: { line: 11, character: 1 } } as any), [record.id]);
   });
 });
+
+describe('HistoryManager: an alert whose code is deleted is forgotten (review #85 round 2, Malyus20)', () => {
+  it('drops an alert left with an empty range, so no redraw or restore brings it back', async () => {
+    const ctx = setup();
+    const input: AlertInput = { ...alert('high', 9, 'GPL at line 10'), range: { start: { line: 9, character: 0 }, end: { line: 14, character: 1 } } as any };
+    await reportAndRecord(ctx, input);
+
+    ctx.history.shiftRanges(input.uri, [{ range: { start: { line: 9, character: 0 }, end: { line: 14, character: 1 } } as any, text: '' }]);
+
+    assert.strictEqual(ctx.history.hasAlertFrom(input.uri, input.sourceRepo), false);
+  });
+});

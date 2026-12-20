@@ -524,6 +524,66 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
       assert.strictEqual(diagnostics[0].range.start.line, 9 + MIT_CODE.split('\n').length - 1, 'moved down with its code');
     });
 
+    describe('edits at, inside or over an alert (review #85 round 2, Malyus20)', () => {
+      // GPL_CODE has no final newline: pasted at line 10 it covers lines 10-15 (0-based 9-14), ending after '}'.
+      const gplLines = GPL_CODE.split('\n');
+      const gplEnd = { line: 9 + gplLines.length - 1, character: gplLines[gplLines.length - 1].length };
+      const pasteGplAtLine10 = async (document: string): Promise<void> => {
+        state.clipboard = GPL_CODE;
+        fire(document, GPL_CODE, new Range(9, 0, 9, 0));
+        await waitFor(() => diagnosticsAt(document).length === 1, 'the GPL alert', 3000);
+      };
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 900));
+
+      it('paste GPL code, press Enter, paste clean code below: the GPL alert stays (blocker)', async function () {
+        this.timeout(5000);
+        const document = '/work/enter-then-paste.c';
+        await pasteGplAtLine10(document);
+
+        fire(document, '\n', new Range(gplEnd.line, gplEnd.character, gplEnd.line, gplEnd.character));
+        state.clipboard = MIT_CODE;
+        fire(document, MIT_CODE, new Range(gplEnd.line + 1, 0, gplEnd.line + 1, 0));
+        await settle();
+
+        const diagnostics = diagnosticsAt(document);
+        assert.strictEqual(diagnostics.length, 1, JSON.stringify(diagnostics));
+        assert.ok(diagnostics[0].message.includes('GPL-3.0'), diagnostics[0].message);
+        assert.deepStrictEqual(
+          [diagnostics[0].range.start.line, diagnostics[0].range.end.line, diagnostics[0].range.end.character],
+          [9, gplEnd.line, gplEnd.character],
+          'the alert does not grow over the code typed or pasted after it'
+        );
+      });
+
+      it('paste GPL code, undo, paste it again: exactly 1 alert, none with an empty range', async function () {
+        this.timeout(5000);
+        const document = '/work/undo-repaste.c';
+        await pasteGplAtLine10(document);
+
+        fire(document, '', new Range(9, 0, gplEnd.line, gplEnd.character)); // undo the paste
+        state.clipboard = GPL_CODE;
+        fire(document, GPL_CODE, new Range(9, 0, 9, 0));
+        await settle();
+
+        const diagnostics = diagnosticsAt(document);
+        assert.strictEqual(diagnostics.length, 1, JSON.stringify(diagnostics));
+        const { start, end } = diagnostics[0].range;
+        assert.ok(start.line !== end.line || start.character !== end.character, 'no empty-range alert');
+      });
+
+      it('paste GPL code, then paste clean code over the whole document: 0 alerts', async function () {
+        this.timeout(5000);
+        const document = '/work/replace-all.c';
+        await pasteGplAtLine10(document);
+
+        state.clipboard = MIT_CODE;
+        fire(document, MIT_CODE, new Range(0, 0, gplEnd.line, gplEnd.character)); // select all, paste
+        await settle();
+
+        assert.deepStrictEqual(diagnosticsAt(document), []);
+      });
+    });
+
     it('deleting lines above an alert moves it up', async function () {
       this.timeout(5000);
       const document = '/work/delete-above.c';
