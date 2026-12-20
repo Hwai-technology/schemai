@@ -499,7 +499,8 @@ describe('extension: analyses go through the search pipeline (HU-07 / HU-01 T3)'
   });
 
   it('uses schemaAI.restrictedLicenses from the settings instead of a hard-coded list', async () => {
-    state.config = { restrictedLicenses: ['MIT'] };
+    // MIT is in no default list; the project is not MIT (its own license is always compatible, bug 8).
+    state.config = { projectLicense: 'Apache-2.0', restrictedLicenses: ['MIT'] };
 
     await runCheckLastPasted(MIT_CODE);
     await waitFor(() => state.shown.length > 0, 'the risk warning');

@@ -80,8 +80,9 @@ export const displayLicense = (spdxId: string): string =>
 /**
  * Severity of reusing code under `spdxId` in a project with `policy`.
  *
- * The user's policy decides first: a restricted license is always high and an
- * allowed one (or the project's own) is low. A license the policy does not
+ * The project's own license is always low, even if it is also restricted
+ * (e.g. GPL-3.0 with the default list). Then the user's policy decides: a
+ * restricted license is high and an allowed one is low. A license the policy does not
  * mention is classified by the CompatibilityMatrix: one that needs a manual
  * review (no license, weak copyleft, unknown) is medium, anything else high.
  * A license GitHub could not identify (UNKNOWN_LICENSE) is always medium.
@@ -95,7 +96,9 @@ export function assessLicense(spdxId: string, policy: ProjectPolicy, sourceRepo:
       restrictedLicenses: [...policy.restrictedLicenses]
     }
   );
-  const restricted = policy.restrictedLicenses.some((license) => normalise(license) === normalise(spdxId));
+  const ownLicense = normalise(spdxId) === normalise(policy.projectLicense);
+  const restricted =
+    !ownLicense && policy.restrictedLicenses.some((license) => normalise(license) === normalise(spdxId));
   const needsReview = CompatibilityMatrix.evaluate(spdxId, policy.projectLicense).riskLevel === 'manual-review';
 
   const severity: RiskSeverity = restricted
