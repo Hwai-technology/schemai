@@ -1,0 +1,142 @@
+[
+  {
+    "exp": "A",
+    "id": "M1",
+    "prop": "P1",
+    "desc": "Además de SecretStorage, guarda la credencial en los ajustes",
+    "verdict": "SURVIVED (not detected)"
+  },
+  {
+    "exp": "A",
+    "id": "M2",
+    "prop": "P2",
+    "desc": "La API key del LLM usa la misma clave que el token de GitHub",
+    "verdict": "KILLED (2 failing)"
+  },
+  {
+    "exp": "A",
+    "id": "M3",
+    "prop": "P3",
+    "desc": "Acepta credenciales vacías",
+    "verdict": "KILLED (4 failing)"
+  },
+  {
+    "exp": "A",
+    "id": "M4a",
+    "prop": "P4",
+    "desc": "Escribe el valor de la credencial en la consola",
+    "verdict": "SURVIVED (not detected)"
+  },
+  {
+    "exp": "A",
+    "id": "M4b",
+    "prop": "P4",
+    "desc": "El error de fallo de almacenamiento incluye el valor",
+    "verdict": "SURVIVED (not detected)"
+  },
+  {
+    "exp": "A",
+    "id": "M5a",
+    "prop": "P5",
+    "desc": "No elimina el ajuste antiguo en texto plano",
+    "verdict": "KILLED (6 failing)"
+  },
+  {
+    "exp": "A",
+    "id": "M5b",
+    "prop": "P5",
+    "desc": "La migración sobrescribe un secreto ya existente",
+    "verdict": "KILLED (1 failing)"
+  },
+  {
+    "exp": "A",
+    "id": "M6",
+    "prop": "P6",
+    "desc": "Borrar no elimina nada",
+    "verdict": "KILLED (3 failing)"
+  },
+  {
+    "exp": "A",
+    "id": "M7a",
+    "prop": "P7",
+    "desc": "Si SecretStorage falla, guarda en los ajustes (fallback inseguro)",
+    "verdict": "SURVIVED (not detected)"
+  },
+  {
+    "exp": "A",
+    "id": "M7b",
+    "prop": "P7",
+    "desc": "Elimina el ajuste antiguo ANTES de guardar el secreto",
+    "verdict": "KILLED (3 failing)"
+  },
+  {
+    "exp": "B",
+    "id": "M1",
+    "prop": "P1",
+    "desc": "Además de SecretStorage, guarda la credencial en los ajustes",
+    "verdict": "KILLED (1 failing)"
+  },
+  {
+    "exp": "B",
+    "id": "M2",
+    "prop": "P2",
+    "desc": "La API key del LLM usa la misma clave que el token de GitHub",
+    "verdict": "KILLED (7 failing)"
+  },
+  {
+    "exp": "B",
+    "id": "M3",
+    "prop": "P3",
+    "desc": "Acepta credenciales vacías",
+    "verdict": "KILLED (6 failing)"
+  },
+  {
+    "exp": "B",
+    "id": "M4a",
+    "prop": "P4",
+    "desc": "Escribe el valor de la credencial en la consola",
+    "verdict": "KILLED (2 failing)"
+  },
+  {
+    "exp": "B",
+    "id": "M4b",
+    "prop": "P4",
+    "desc": "El error de fallo de almacenamiento incluye el valor",
+    "verdict": "KILLED (2 failing)"
+  },
+  {
+    "exp": "B",
+    "id": "M5a",
+    "prop": "P5",
+    "desc": "No elimina el ajuste antiguo en texto plano",
+    "verdict": "KILLED (8 failing)"
+  },
+  {
+    "exp": "B",
+    "id": "M5b",
+    "prop": "P5",
+    "desc": "La migración sobrescribe un secreto ya existente",
+    "verdict": "KILLED (1 failing)"
+  },
+  {
+    "exp": "B",
+    "id": "M6",
+    "prop": "P6",
+    "desc": "Borrar no elimina nada",
+    "verdict": "KILLED (8 failing)"
+  },
+  {
+    "exp": "B",
+    "id": "M7a",
+    "prop": "P7",
+    "desc": "Si SecretStorage falla, guarda en los ajustes (fallback inseguro)",
+    "verdict": "KILLED (2 failing)"
+  },
+  {
+    "exp": "B",
+    "id": "M7b",
+    "prop": "P7",
+    "desc": "Elimina el ajuste antiguo ANTES de guardar el secreto",
+    "verdict": "KILLED (5 failing)"
+  }
+]

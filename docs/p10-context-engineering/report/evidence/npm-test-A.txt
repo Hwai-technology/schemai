@@ -1,0 +1,47 @@
+
+> schemai-credentials@0.1.0 test
+> npm run clean && npm run compile && mocha "out/test/**/*.test.js"
+
+
+> schemai-credentials@0.1.0 clean
+> node -e "require('fs').rmSync('out',{recursive:true,force:true})"
+
+
+> schemai-credentials@0.1.0 compile
+> tsc -p ./
+
+
+
+  CredentialStore
+    token de GitHub (RF1-RF3)
+      ✔ RF1: guarda el token en el SecretStorage
+      ✔ RF1: recorta espacios alrededor del token
+      ✔ RF1: rechaza tokens vacíos o en blanco sin modificar el almacenamiento
+      ✔ RF1: sobrescribe un token anterior
+      ✔ RF2: devuelve undefined si no hay token
+      ✔ RF2: trata un valor vacío en el almacenamiento como ausente
+      ✔ RF3: elimina el token
+      ✔ RF3: eliminar sin token guardado no falla
+    API key del LLM (RF4)
+      ✔ guarda, recupera y elimina la API key
+      ✔ rechaza API keys vacías
+      ✔ es independiente del token de GitHub
+    estado de configuración (RF5)
+      ✔ refleja qué credenciales están configuradas
+    migración del ajuste heredado (RF6)
+      ✔ lee el ajuste de la sección schemaAI
+      ✔ no hace nada si no hay token heredado
+      ✔ migra el token global al almacenamiento seguro y borra el ajuste
+      ✔ prioriza el ámbito más específico y borra todos los ámbitos
+      ✔ migra el token de workspace si no hay otro
+      ✔ no sobrescribe un token ya guardado, pero borra el heredado
+      ✔ limpia valores heredados vacíos o no textuales sin migrarlos
+      ✔ no toca la API key del LLM
+      ✔ es idempotente
+      ✔ si falla el guardado conserva el ajuste heredado y propaga el error
+      ✔ tolera un ámbito no escribible y sigue limpiando los demás
+
+
+  23 passing (11ms)
+
+exit=0

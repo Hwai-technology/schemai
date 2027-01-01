@@ -16,4 +16,4 @@ out/test/**
 .eslintignore
 .editorconfig
 .prettier*
-docs/p11-ai-integration/**
+docs/**
