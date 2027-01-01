@@ -12,7 +12,7 @@ El repositorio se ha organizado bajo una arquitectura desacoplada por dominios f
 
 ```text
 extention/
-├── .gitignore                   # Reglas estrictas de exclusión (build, .env, .vsix, .team-work)
+├── .gitignore                   # Reglas estrictas de exclusión (build, .env, .vsix, carpetas de trabajo locales)
 ├── README.md                    # Visión global y arquitectura
 ├── LICENSE                      # Licencia MIT verificada
 ├── package.json                 # Metadatos limpios (v0.1.0) sin scripts de publicación sensibles

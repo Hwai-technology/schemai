@@ -135,5 +135,5 @@ This document establishes the official ownership, scope boundaries, interface co
   - The module owner is informed (mentioned in the PR) when files inside their directory are modified; the approval still comes from the designated reviewer.
   - Passing CI checks (compilation, linting, tests).
 - **Prototyping Staging**:
-  The prototype code is for reference only. Implementation code must be written or ported intentionally to meet Sprint 1 specifications. Local staging and experiments should be conducted in individual `.team-work/<Name>/` workspaces, which are excluded from Git tracking.
+  The prototype code is for reference only. Implementation code must be written or ported intentionally to meet Sprint 1 specifications. Keep local experiments out of the repository: do not commit them.
 
