@@ -216,7 +216,7 @@ Como grupo, recomendaríamos usar este enfoque en las funcionalidades con riesgo
 ## Anexo — estructura de la entrega
 
 ```
-P10-ContextEngineering/
+docs/p10-context-engineering/
 ├── models/                 secure-tropos.puml, security-dsm.puml
 ├── experiment-A/           proyecto del Experimento A (salida original de la IA)
 ├── experiment-B/           proyecto del Experimento B (salida original de la IA, con context/*.puml)
@@ -225,4 +225,4 @@ P10-ContextEngineering/
 └── report/                 INFORME-P10.md, img/ (PNG y SVG), evidence/ (salidas de npm test y de la auditoría)
 ```
 
-Para reproducir: `cd experiment-A && npm install && npm test` (igual en B); `node tools/mutation-audit.js` para repetir la auditoría.
+Para reproducir, desde `docs/p10-context-engineering/`: `cd experiment-A && npm install && npm test` (igual en B); `node tools/mutation-audit.js` para repetir la auditoría.
