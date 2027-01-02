@@ -5,9 +5,9 @@
 
 ---
 
-[![Versión](https://img.shields.io/badge/Release-v0.1.0-blue?logo=github)](https://github.com/Hwai-technology/schemai/releases/tag/v0.1.0)
+[![Versión](https://img.shields.io/badge/Release-v3.0.8-blue?logo=github)](https://github.com/Hwai-technology/schemai/releases/latest)
 [![CI Pipeline](https://github.com/Hwai-technology/schemai/actions/workflows/ci.yml/badge.svg)](https://github.com/Hwai-technology/schemai/actions)
-[![Pruebas](https://img.shields.io/badge/Tests-221%20passing-brightgreen?logo=mocha)](https://github.com/Hwai-technology/schemai)
+[![Pruebas](https://img.shields.io/badge/Tests-553%20passing-brightgreen?logo=mocha)](https://github.com/Hwai-technology/schemai)
 [![Licencia](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ![SchemAI Team Logo & Banner](media/schema_ai_team_logo.jpg)
@@ -16,9 +16,9 @@
 
 | Componente / Especificación | Versión / Detalles | Estado |
 | :--- | :--- | :--- |
-| **Versión de la Extensión** | `0.1.0` (Sprint 1) | ![Version](https://img.shields.io/badge/Version-0.1.0-blue) |
-| **Motor de VS Code** | `^1.75.0+` | ![VS Code](https://img.shields.io/badge/VS_Code-1.75.0+-007ACC?logo=visualstudiocode) |
-| **Entorno de Ejecución** | Node.js `18.x` / `20.x` / `22.x` | ![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?logo=nodedotjs) |
+| **Versión de la Extensión** | `3.0.8` | ![Version](https://img.shields.io/badge/Version-3.0.8-blue) |
+| **Motor de VS Code** | `^1.75.0` | ![VS Code](https://img.shields.io/badge/VS_Code-1.75.0+-007ACC?logo=visualstudiocode) |
+| **Entorno de Ejecución** | Node.js `20.x` / `22.x` | ![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?logo=nodedotjs) |
 | **Lenguaje y Compilador** | TypeScript `^4.9.5` | ![TypeScript](https://img.shields.io/badge/TypeScript-4.9.5-3178C6?logo=typescript) |
 | **Framework de Pruebas** | Mocha `^10.8.2` | ![Mocha](https://img.shields.io/badge/Mocha-10.8.2-8D6748?logo=mocha) |
 | **Herramienta de Empaquetado** | VSCE `^4.0.0` | ![VSCE](https://img.shields.io/badge/VSCE-4.0.0-007ACC) |
@@ -40,6 +40,36 @@ La extensión se activa automáticamente al trabajar con:
 
 ## 📋 Sobre SchemAI
 **SchemAI** es una extensión inteligente para **Visual Studio Code** diseñada para detectar, analizar y auditar código fuente pegado desde repositorios externos (como GitHub o Stack Overflow). Evalúa el riesgo legal y la compatibilidad de licencias (ej. GPL-3.0 copyleft estricto dentro de proyectos MIT permisivos), guiando al desarrollador para proteger su software de conflictos legales.
+
+---
+
+## 📦 Instalación
+
+1. Descarga `schema-ai-3.0.8.vsix` desde la [última release](https://github.com/Hwai-technology/schemai/releases/latest).
+2. En VS Code, abre la vista Extensiones > `...` > **Instalar desde VSIX...** (*Install from VSIX...*), o ejecuta:
+
+```bash
+code --install-extension schema-ai-3.0.8.vsix
+```
+
+3. Inicia sesión en GitHub desde la barra de estado (`GitHub: not connected`) para que SchemAI pueda buscar el origen del código pegado.
+
+También está disponible en [Open VSX](https://open-vsx.org/extension/schemai-team/schema-ai) (VSCodium, Cursor). No está publicada en el VS Code Marketplace.
+
+---
+
+## 🤖 Explicaciones con IA (opcional)
+
+* **Local (por defecto, gratis, sin conexión):** instala [Ollama](https://ollama.com/download), ejecuta el comando siguiente y pon `llama3.2` en el ajuste `schemaAI.llmModel`. El endpoint por defecto (`schemaAI.llmEndpoint`) es `http://localhost:11434/v1/chat/completions`.
+
+```bash
+ollama pull llama3.2
+```
+
+* **En la nube:** ejecuta `SchemAI: Switch AI Provider (Local / Cloud API)` y elige DeepSeek, OpenAI o Custom; después ejecuta `SchemAI: Set AI API Key`. La clave se guarda en `SecretStorage` de VS Code.
+* **Sin IA:** SchemAI muestra un resumen fijo de la licencia.
+
+El veredicto de riesgo siempre sale de las reglas de SchemAI, nunca del modelo.
 
 ---
 
@@ -170,9 +200,9 @@ npm run package
 
 ### Publicación y Lanzamiento Automatizado
 ```bash
-# Lanzamiento Minor (ej. 0.1.0 -> 0.2.0)
+# Lanzamiento Minor (ej. 3.0.8 -> 3.1.0)
 npm run release
 
-# Lanzamiento Patch (ej. 0.1.0 -> 0.1.1)
+# Lanzamiento Patch (ej. 3.0.8 -> 3.0.9)
 npm run release:patch
 ```

@@ -5,9 +5,9 @@
 
 ---
 
-[![Release](https://img.shields.io/badge/Release-v0.1.0-blue?logo=github)](https://github.com/Hwai-technology/schemai/releases/tag/v0.1.0)
+[![Release](https://img.shields.io/badge/Release-v3.0.8-blue?logo=github)](https://github.com/Hwai-technology/schemai/releases/latest)
 [![CI Pipeline](https://github.com/Hwai-technology/schemai/actions/workflows/ci.yml/badge.svg)](https://github.com/Hwai-technology/schemai/actions)
-[![Tests Passing](https://img.shields.io/badge/Tests-221%20passing-brightgreen?logo=mocha)](https://github.com/Hwai-technology/schemai)
+[![Tests Passing](https://img.shields.io/badge/Tests-553%20passing-brightgreen?logo=mocha)](https://github.com/Hwai-technology/schemai)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ![SchemAI Team Logo & Banner](media/schema_ai_team_logo.jpg)
@@ -16,9 +16,9 @@
 
 | Component / Spec | Version / Details | Status |
 | :--- | :--- | :--- |
-| **Extension Version** | `0.1.0` (Sprint 1) | ![Version](https://img.shields.io/badge/Version-0.1.0-blue) |
-| **VS Code Engine** | `^1.75.0+` | ![VS Code](https://img.shields.io/badge/VS_Code-1.75.0+-007ACC?logo=visualstudiocode) |
-| **Runtime Environment** | Node.js `18.x` / `20.x` / `22.x` | ![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?logo=nodedotjs) |
+| **Extension Version** | `3.0.8` | ![Version](https://img.shields.io/badge/Version-3.0.8-blue) |
+| **VS Code Engine** | `^1.75.0` | ![VS Code](https://img.shields.io/badge/VS_Code-1.75.0+-007ACC?logo=visualstudiocode) |
+| **Runtime Environment** | Node.js `20.x` / `22.x` | ![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?logo=nodedotjs) |
 | **Language & Compiler** | TypeScript `^4.9.5` | ![TypeScript](https://img.shields.io/badge/TypeScript-4.9.5-3178C6?logo=typescript) |
 | **Testing Framework** | Mocha `^10.8.2` | ![Mocha](https://img.shields.io/badge/Mocha-10.8.2-8D6748?logo=mocha) |
 | **Packaging Tool** | VSCE `^4.0.0` | ![VSCE](https://img.shields.io/badge/VSCE-4.0.0-007ACC) |
@@ -40,6 +40,36 @@ The extension activates dynamically when working with any of the following langu
 
 ## 📋 About SchemAI
 **SchemAI** is an intelligent Visual Studio Code extension designed to detect, analyze, and audit external source code pasted from third-party repositories. It evaluates legal risks, detects license compatibility issues (e.g. strict copyleft GPL-3.0 inside permissive MIT projects), and offers actionable developer guidance to protect software projects from intellectual property conflicts.
+
+---
+
+## 📦 Installation
+
+1. Download `schema-ai-3.0.8.vsix` from the [latest release](https://github.com/Hwai-technology/schemai/releases/latest).
+2. In VS Code, open the Extensions view > `...` > **Install from VSIX...**, or run:
+
+```bash
+code --install-extension schema-ai-3.0.8.vsix
+```
+
+3. Sign in to GitHub from the status bar (`GitHub: not connected`) so SchemAI can search for the origin of pasted code.
+
+Also available on [Open VSX](https://open-vsx.org/extension/schemai-team/schema-ai) (VSCodium, Cursor). It is not published on the VS Code Marketplace.
+
+---
+
+## 🤖 AI Explanations (Optional)
+
+* **Local (default, free, offline):** install [Ollama](https://ollama.com/download), run the command below, then set `schemaAI.llmModel` to `llama3.2`. The default endpoint (`schemaAI.llmEndpoint`) is `http://localhost:11434/v1/chat/completions`.
+
+```bash
+ollama pull llama3.2
+```
+
+* **Cloud:** run `SchemAI: Switch AI Provider (Local / Cloud API)` and choose DeepSeek, OpenAI or Custom, then run `SchemAI: Set AI API Key`. The key is stored in VS Code `SecretStorage`.
+* **Without AI:** SchemAI shows a fixed license summary.
+
+The risk verdict always comes from SchemAI's rules, never from the model.
 
 ---
 
@@ -170,10 +200,10 @@ npm run package
 
 ### Automated Release
 ```bash
-# Minor release (e.g. 0.1.0 -> 0.2.0)
+# Minor release (e.g. 3.0.8 -> 3.1.0)
 npm run release
 
-# Patch release (e.g. 0.1.0 -> 0.1.1)
+# Patch release (e.g. 3.0.8 -> 3.0.9)
 npm run release:patch
 ```
 

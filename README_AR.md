@@ -5,9 +5,9 @@
 
 ---
 
-[![الإصدار](https://img.shields.io/badge/Release-v0.1.0-blue?logo=github)](https://github.com/Hwai-technology/schemai/releases/tag/v0.1.0)
+[![الإصدار](https://img.shields.io/badge/Release-v3.0.8-blue?logo=github)](https://github.com/Hwai-technology/schemai/releases/latest)
 [![CI Pipeline](https://github.com/Hwai-technology/schemai/actions/workflows/ci.yml/badge.svg)](https://github.com/Hwai-technology/schemai/actions)
-[![الاختبارات](https://img.shields.io/badge/Tests-221%20passing-brightgreen?logo=mocha)](https://github.com/Hwai-technology/schemai)
+[![الاختبارات](https://img.shields.io/badge/Tests-553%20passing-brightgreen?logo=mocha)](https://github.com/Hwai-technology/schemai)
 [![الترخيص](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ![SchemAI Team Logo & Banner](media/schema_ai_team_logo.jpg)
@@ -16,9 +16,9 @@
 
 | المكون / المواصفة | الإصدار / التفاصيل | الحالة |
 | :--- | :--- | :--- |
-| **إصدار الإضافة** | `0.1.0` (Sprint 1) | ![Version](https://img.shields.io/badge/Version-0.1.0-blue) |
-| **محرك VS Code** | `^1.75.0+` | ![VS Code](https://img.shields.io/badge/VS_Code-1.75.0+-007ACC?logo=visualstudiocode) |
-| **بيئة التشغيل** | Node.js `18.x` / `20.x` / `22.x` | ![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?logo=nodedotjs) |
+| **إصدار الإضافة** | `3.0.8` | ![Version](https://img.shields.io/badge/Version-3.0.8-blue) |
+| **محرك VS Code** | `^1.75.0` | ![VS Code](https://img.shields.io/badge/VS_Code-1.75.0+-007ACC?logo=visualstudiocode) |
+| **بيئة التشغيل** | Node.js `20.x` / `22.x` | ![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?logo=nodedotjs) |
 | **لغة ومترجم المشروع** | TypeScript `^4.9.5` | ![TypeScript](https://img.shields.io/badge/TypeScript-4.9.5-3178C6?logo=typescript) |
 | **إطار عمل الاختبارات** | Mocha `^10.8.2` | ![Mocha](https://img.shields.io/badge/Mocha-10.8.2-8D6748?logo=mocha) |
 | **أداة التحزيم** | VSCE `^4.0.0` | ![VSCE](https://img.shields.io/badge/VSCE-4.0.0-007ACC) |
@@ -40,6 +40,36 @@
 
 ## 📋 نبذة عن مشروع SchemAI
 **SchemAI** هي إضافة ذكية لمحرر **Visual Studio Code** صُممت لرصد وتدقيق الأكواد المنسوخة والملصوقة من مستودعات ومصادر خارجية (مثل GitHub أو Stack Overflow)، مع تقييم المخاطر القانونية وتوافق الرخص (مثل خطر رخص GPL-3.0 المقيدة داخل مشاريع MIT المرنة)، وإرشاد المطور لحماية مشروعه من أي نزاعات ملكية فكرية.
+
+---
+
+## 📦 التثبيت
+
+1. حمّل الملف `schema-ai-3.0.8.vsix` من [أحدث إصدار](https://github.com/Hwai-technology/schemai/releases/latest).
+2. في VS Code، افتح قائمة الإضافات (Extensions) ثم `...` ثم **Install from VSIX...**، أو نفّذ الأمر:
+
+```bash
+code --install-extension schema-ai-3.0.8.vsix
+```
+
+3. سجّل الدخول إلى GitHub من شريط الحالة (`GitHub: not connected`) ليتمكن SchemAI من البحث عن مصدر الكود الملصوق.
+
+الإضافة متاحة أيضاً على [Open VSX](https://open-vsx.org/extension/schemai-team/schema-ai) (لمحرري VSCodium و Cursor). وهي غير منشورة على VS Code Marketplace.
+
+---
+
+## 🤖 الشرح بالذكاء الاصطناعي (اختياري)
+
+* **محلي (الافتراضي، مجاني، دون اتصال):** ثبّت [Ollama](https://ollama.com/download)، ثم نفّذ الأمر التالي، واضبط الإعداد `schemaAI.llmModel` على `llama3.2`. العنوان الافتراضي (`schemaAI.llmEndpoint`) هو `http://localhost:11434/v1/chat/completions`.
+
+```bash
+ollama pull llama3.2
+```
+
+* **سحابي:** نفّذ الأمر `SchemAI: Switch AI Provider (Local / Cloud API)` واختر DeepSeek أو OpenAI أو Custom، ثم نفّذ الأمر `SchemAI: Set AI API Key`. يُحفظ المفتاح في `SecretStorage` الخاص بـ VS Code.
+* **بدون ذكاء اصطناعي:** يعرض SchemAI ملخصاً ثابتاً للرخصة.
+
+حكم المخاطر يصدر دائماً من قواعد SchemAI، وليس من النموذج أبداً.
 
 ---
 
@@ -170,10 +200,10 @@ npm run package
 
 ### النشر والأتمتة (Release)
 ```bash
-# إصدار Minor جديد (مثلاً: 0.1.0 -> 0.2.0)
+# إصدار Minor جديد (مثلاً: 3.0.8 -> 3.1.0)
 npm run release
 
-# إصدار Patch تصحيحي (مثلاً: 0.1.0 -> 0.1.1)
+# إصدار Patch تصحيحي (مثلاً: 3.0.8 -> 3.0.9)
 npm run release:patch
 ```
 
